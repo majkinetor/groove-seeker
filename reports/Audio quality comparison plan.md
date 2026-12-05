@@ -101,18 +101,85 @@ This initial approach can target the existing plain-HTTP LAN interface. AudioWor
 
 For drifted masters, align short loops around their centre and show the drift. Do not silently change pitch or speed. Optional corrected playback must be labeled processed. At unmatched sections, display “No corresponding audio” and disable that lane rather than stretching or repeating material. Browser/OS playback is useful for comparison but is not a bit-perfect playback certification. Keyboard, focus, value announcements and touch accessibility are required for the slider. ([W3C slider pattern](https://www.w3.org/WAI/ARIA/apg/patterns/slider/))
 
+## Acquire N distinct audio candidates
+
+**Accepted design update, 5 December 2026:** N means distinct, eligible audio alternatives for each input track, not downloaded files, peers, containers or tag sets. The default target is **3 distinct audio candidates**. The original is a separate reference and does not count toward N. A download equivalent to the original is recorded as “Same as original — no demonstrated improvement” and does not advance the target. This behavior is planned, not implemented by the current batch downloader.
+
+Keep separate identities for a source offer (peer/provider and remote file), a downloaded asset (file/audio hashes, tags and provenance), and an audio candidate group (equivalent audio represented once in comparisons). Many offers and assets may belong to one group. Recording identity and quality equivalence are separate: matching fingerprints can establish the same recording family without establishing the same master, encoding or defects.
+
+| Relationship | Grouping and target behavior |
+|---|---|
+| Identical file bytes | Exact duplicate; reuse existing asset and retain source record |
+| Identical decoded audio with different artwork, tags or container | One audio group; retain metadata alternatives |
+| Equivalent audio after accounting for padding, leading silence or constant gain | Normally one group; record transformation and confidence |
+| Different lossy encodings of the same recording | Same recording family; separate quality candidates when encoding differences are material or unresolved |
+| Different EQ, compression, clipping, restoration or localized damage | Separate quality candidates when differences are material; retain defect evidence |
+| Different remix, edit or performance | Keep as version alternative; exclude from requested-version target by default |
+| Corrupt, truncated or otherwise ineligible audio | Record rejection; do not advance eligible-candidate count |
+| Uncertain equivalence or identity | Provisional group; refine analysis before counting toward a completed target |
+
+Exact decoded-audio hashing uses a documented, versioned PCM representation including sample rate, channel layout and sample count, excluding metadata. Do not silently resample, downmix or normalize away differences for this exact check. Record decoder versions. Cross-format numeric differences that defeat exact hashing go through near-equivalence analysis.
+
+Near-equivalence uses coarse identity features, alignment, gain estimation, shared-content coverage and localized residual/spectral comparison. Chromaprint alone is insufficient. Selected passages can triage comparisons, but cannot establish whole-track equivalence: full-track coverage must exclude missing sections and localized defects. A single click, damaged channel or missing ending must not disappear inside a high average similarity. Conversely, tiny numeric differences, low-level dither or decode rounding should not automatically inflate N. Tolerances require calibration, not arbitrary universal perceptual thresholds.
+
+Use a representative plus validated membership evidence for each group. Chains of weak pairwise matches must not collapse materially different endpoints into one group. Preserve user overrides to split/merge groups, algorithm versions and decision reasons.
+
+### Download, classify, then continue
+
+1. Register the original, if present, and calculate its audio identity and baseline analysis.
+2. Rank offers by recording/version evidence and availability. Filename, size, duration and format help diversify the queue but do not prove duplication.
+3. Download to staging; validate transfer integrity and decode success.
+4. Compare file and decoded-audio hashes with known assets, including the original.
+5. Align near-matches and compare their audio. Join an existing group, create a distinct group, or retain a provisional result for further analysis.
+6. Check identity, completeness and basic eligibility. Only a distinct eligible group advances N. Eligibility is not yet evidence of improvement over the original.
+7. Continue until N groups exist or a stopping condition is met. Overlap acquisition and analysis across tracks; an unavailable peer must not stall the session.
+
+Reserve in-flight attempts against the effort budget and serialize group/count updates per track. Classify transfers already completing when N is reached, but schedule no more. Persist the queue, attempted offers, group membership, provisional analyses and budget usage so pause/restart does not reset the budget or repeat completed downloads.
+
+### Separate target and effort budget
+
+Expose **Distinct audio candidates: N** on the main screen. Keep **Acquisition budget** under advanced options:
+
+- Initial default to validate: at most **5 × N completed downloads per track**, including duplicates and rejected versions.
+- Failed transfers have a separate finite retry/attempt budget. Retries and transferred bytes remain visible.
+- Optional elapsed-time and transferred-byte ceilings stop further acquisition independently of N; production defaults need benchmarking.
+- Stop on target reached, source exhaustion, effort budget reached or explicit cancellation. Record the reason. Provider failure must not be mislabeled as source exhaustion.
+
+These settings do not limit how many input tracks are searched. If the target cannot be reached, finish with the candidates available: “2 distinct candidates found; target 3 not reached — download budget exhausted.” Automatic mode can evaluate those candidates under the saved replacement rules; it must not force a winner or weaken quality/identity requirements. **Explore more sources** explicitly extends the budget and resumes without redownloading known assets.
+
+Before downloading, skip an offer as conclusively identical only when trustworthy, current identity evidence exists. Name, size or duration alone can deprioritize an offer but cannot prove its audio is a duplicate.
+
+### UI, persistence and validation
+
+Show separate progress counts: **2 / 3 distinct · 11 downloaded · 7 duplicates · 2 wrong versions** (illustrative). Show provisional analyses and transfer failures separately when present. Expanded candidates show “Also available from 7 other sources,” with metadata/artwork alternatives and per-source logs. The comparison player selects audio groups, not duplicate peers; the original remains explicit.
+
+Persist versioned audio candidate groups and acquisition state alongside analysis and alignment results. Store representative assets, decoded-audio hashes, source alternatives, membership evidence, attempts, budgets and stopping reasons. Redundant downloads may be removed from managed session storage only after equivalence is established, useful metadata is saved and no retention/undo dependency exists. Never remove source-library originals as acquisition cleanup. Retain uncertain assets for review.
+
+Acceptance cases:
+
+- Five differently tagged/illustrated files with identical audio create one group and trigger continued acquisition.
+- Equivalent containers, padding and constant-gain variants do not inflate N.
+- Material encoding/mastering differences, clicks, channel defects and missing sections remain distinguishable.
+- Original-equivalent, wrong-version and corrupt downloads do not satisfy the eligible target.
+- Concurrency, restart and retries preserve group membership and budget accounting.
+- Unavailable sources and exhausted budgets yield explicit partial outcomes rather than fake success or indefinite searching.
+- Users can inspect grouping evidence, split uncertain groups and continue acquisition without losing previous decisions.
+
 ## Deliver in stages with measurable acceptance gates
 
 The backend should own durable jobs before expanded analysis depends on it. Current orchestration in [pipeline.js](/C:/ai/Groove-Seeker/src/GrooveSeeker/Web/pipeline.js) sequences stages in the browser; [BatchVerification.cs](/C:/ai/Groove-Seeker/src/GrooveSeeker/BatchVerification.cs) verifies sequentially and returns a final aggregate. Introduce persisted jobs with item-level progress, cancellation, restart recovery and resumable checkpoints. Closing a browser must not stop analysis.
 
 Store versioned `AnalysisResult`, `PairwiseAlignment` and `ComparisonSet` artifacts. Each result records file hash, native format, tool/algorithm versions, settings, coverage, metrics and events. Cache by content plus relevant settings, not filename. Save reports, alignment, user choices and visual artifacts under the session directory; keep disposable PCM previews separately under a quota. Serve previews by registered session/candidate IDs rather than arbitrary filesystem paths. Audio stays local; analysis must not contact a service unless an explicit optional lookup needs it.
 
-Start with two configurable CPU analysis workers, separate from network concurrency, then profile mapped-drive I/O, memory and throughput. Analyze the reference and first credible candidate automatically; keep a configurable shortlist of three candidates for deeper comparison. This is an analysis/download budget, **not a search limit**: retain all search results and let the user analyze more on demand. The initial player shows original plus two candidates, expandable to four lanes for the whole shortlist. Corrupt or clearly wrong/incomplete candidates can trigger the next candidate. Spectral suspicion or different mastering should trigger review or another candidate within budget, not endless downloads. Automatic source replacement remains out of scope.
+Start with two configurable CPU analysis workers, separate from network concurrency, then profile mapped-drive I/O, memory and throughput. Analyze the reference and acquired candidates incrementally; target three distinct eligible audio groups using the acquisition loop above. This is **not a search limit**. The initial player shows the original plus two selected groups, expandable to four lanes for the default target. Corrupt, duplicate or wrong/incomplete candidates trigger continued acquisition within budget. Spectral suspicion or different mastering should trigger review, not endless downloads.
+
+The subsequent session design extends this quality plan to reversible replacement: Automatic mode applies qualifying improvements under saved rules; Review first waits before applying changes. Recheck the original hash, verify a backup, prepare and validate candidate metadata, install and verify the new file, then retire the original path with a recoverable journal. Preserve descriptive tags/artwork when requested, recalculate technical properties and ReplayGain, and retain unsupported metadata in a sidecar. Conflicting recording identifiers require review. Inputs without explicitly linked local originals save winners to a collection. These operations remain proposed; analysis itself never changes originals.
 
 | Phase | Deliverable | Acceptance gate | Rough effort* |
 |---|---|---|---|
 | 1 | Durable jobs, report schema, full-file baseline measurements and cache | Reload/restart retains completed work; source hashes unchanged; failed/unknown never shown as pass | 3–6 working days |
 | 2 | Full-track identity coverage, rigid alignment and A/B/C short-window player | Controlled same-master fixtures target ≤1 ms offset error; shared seek/loop; no player reset or unrequested playback; LAN browser test | 4–7 days |
+| 2a | Distinct-audio acquisition loop, grouping, budgets and source alternatives | Duplicates and original-equivalent copies do not advance N; restart/concurrency preserve counts and budgets; partial outcomes are explicit | Additional scope; estimate after near-equivalence benchmark |
 | 3 | Linked spectrum/waveforms, metrics, issue loops and saved preference | Every finding has evidence/coverage; graphs and player select the same passage; measurements checked against references | 4–8 days |
 | 4 | Drift/structural maps and calibrated click/crackle/gap/hum/transcode warnings | Labeled test results report false positives and missed defects; unknown material can produce inconclusive | 1–3 additional weeks, highest uncertainty |
 | 5 | Optional blind ABX, advanced residual listening, long continuous audition | Predefined listening protocol where statistical claims are made; bounded memory and no lane desynchronization | 3–7+ days depending on scope |
@@ -121,4 +188,4 @@ Start with two configurable CPU analysis workers, separate from network concurre
 
 Validation must combine controlled fixtures and real, read-only examples. Generate known copies with added silence, gain/EQ changes, resampling, channel swaps/inversions, clipping, hum, hiss, clicks, crackle, gaps, trims, fades, drift and inserted/deleted sections. Encode known sources at several lossy bitrates, including low-to-high MP3 and MP3-to-FLAC. Include authentic bandwidth-limited lossless music, percussion, intentional distortion and gapless albums as negative controls. Keep derivatives of each source in the same evaluation partition. Check loudness against reference material and known gain changes; measure alignment error, event timing, per-defect precision/recall and false positives per hour. Separately measure false automatic acceptance of wrong or incomplete recordings. Use selected Global Groovers material for practical audition without modifying originals.
 
-Default decisions need not block implementation: stereo first; matched-level playback on; three comparison slots; offset-only native-speed audition; all uncertain detectors advisory; no repair or overwrite. Later add multichannel-aware comparison, album continuity checks and blind ABX. A recommendation should explain **why** it prefers a candidate and can legitimately conclude **“no clear improvement—listen before choosing.”** The highest-value outcome is making the evidence fast to hear and inspect, while preserving the distinction between measurable damage and a listener’s preferred master.
+Default decisions need not block implementation: stereo first; matched-level playback on; target three distinct audio candidates; three visible comparison slots initially; offset-only native-speed audition; all uncertain detectors advisory; analysis never changes originals. Reversible replacement is a separate, explicitly enabled session stage needing recovery tests and its own delivery estimate. Later add multichannel-aware comparison, album continuity checks and blind ABX. A recommendation should explain **why** it prefers a candidate and can legitimately conclude **“no clear improvement—listen before choosing.”** The highest-value outcome is making the evidence fast to hear and inspect, while preserving the distinction between measurable damage and a listener’s preferred master.
