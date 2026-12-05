@@ -1,0 +1,12 @@
+bin/
+obj/
+.dotnet-home/
+.build-test/
+.secrets/
+.experimental/
+*.user
+
+# Local scan and search output (not test fixtures).
+/batch-results.json
+/checkpoint.json
+/tests/special.json
