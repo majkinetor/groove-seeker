@@ -1,0 +1,183 @@
+<div id="gs-session">
+<style>
+#gs-session{--bg:light-dark(#f6f8f3,#111a15);--panel:light-dark(#fff,#18251d);--fg:light-dark(#18251d,#e8eee1);--muted:light-dark(#536251,#a6b7a1);--line:light-dark(#d7dfd1,#344538);--accent:light-dark(#315a28,#cee99e);--on:light-dark(#fff,#18251d);--soft:light-dark(#eaf1df,#263c29);--warn:light-dark(#815520,#e4bc7a);color:var(--fg);font:14px/1.5 system-ui,sans-serif}
+#gs-session *{box-sizing:border-box}#gs-session [hidden]{display:none!important}
+#gs-session button,#gs-session input,#gs-session select{font:inherit}
+#gs-session button{cursor:pointer;border:1px solid var(--line);border-radius:5px;padding:7px 11px;background:var(--panel);color:var(--fg);min-height:34px}
+#gs-session button:hover{background:var(--soft)}#gs-session button:focus-visible,#gs-session input:focus-visible,#gs-session select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#gs-session button.primary,#gs-session button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:transparent}
+#gs-session button.quiet{border-color:transparent;background:transparent}#gs-session button:disabled{cursor:default;opacity:.55}
+#gs-session input,#gs-session select{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:7px 9px;min-width:0;max-width:100%;accent-color:var(--accent)}
+#gs-session input[type=range]{padding:0;width:100%}#gs-session input[type=checkbox]{width:auto}
+#gs-session h2{font-size:22px;font-weight:500;margin:0}#gs-session h3{font-size:16px;font-weight:500;margin:0}#gs-session p{margin:0}
+#gs-session small,#gs-session .muted{color:var(--muted)}#gs-session small{font-size:12px}#gs-session strong{font-weight:500}
+#gs-session .row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}#gs-session .between{justify-content:space-between}#gs-session .stack{display:grid;gap:16px}#gs-session .gap{margin-top:18px}
+#gs-session .meta{font-size:12px;color:var(--muted)}#gs-session .tag{padding:2px 7px;background:var(--soft);border-radius:4px;white-space:nowrap}#gs-session .warn{color:var(--warn)}#gs-session .good{color:var(--accent)}
+#gs-session .preview{color:var(--muted);font-size:12px;margin-bottom:12px}
+#gs-session .route{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px;margin-bottom:22px}
+#gs-session .route button{text-align:left;border:none;background:transparent;color:var(--fg);padding:0;position:relative}
+#gs-session .route button:not(:last-child)::after{content:'→';position:absolute;right:-15px;top:24px;color:var(--muted)}
+#gs-session .route svg{display:block;width:100%;height:65px;color:var(--muted)}
+#gs-session .route button[aria-current=step] svg,#gs-session .route button[aria-current=step] strong{color:var(--accent)}
+#gs-session .route strong,#gs-session .route small{display:block}
+#gs-session .app{background:var(--bg);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+#gs-session header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px;border-bottom:1px solid var(--line)}
+#gs-session .brand{font-weight:500;letter-spacing:-.3px;color:var(--accent);font-size:18px}
+#gs-session .body{display:grid;grid-template-columns:145px minmax(0,1fr)}
+#gs-session aside{padding:20px 12px;border-right:1px solid var(--line)}#gs-session aside button{width:100%;text-align:left;margin-top:7px}
+#gs-session main{padding:22px;min-width:0}
+#gs-session .toolbar{padding-bottom:15px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+#gs-session .screen{min-height:440px}#gs-session .field{display:grid;gap:6px}
+#gs-session .inputline{display:flex;flex-wrap:wrap;gap:8px}#gs-session .inputline input{flex:1;min-width:160px}
+#gs-session .options{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:14px 0;border-bottom:1px solid var(--line)}
+#gs-session label.inline{display:flex;align-items:center;gap:7px}#gs-session input[type=number]{width:68px}
+#gs-session .box{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px}
+#gs-session .track{border-bottom:1px solid var(--line);padding:12px 0}
+#gs-session .track summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;cursor:pointer;list-style:none}
+#gs-session .track summary::-webkit-details-marker{display:none}
+#gs-session .track summary::before{content:'›';color:var(--muted)}#gs-session .track[open] summary::before{content:'⌄'}
+#gs-session .track summary .name{flex:1;min-width:155px}
+#gs-session .detail{padding:13px 0 0 20px}
+#gs-session .candidate{display:grid;grid-template-columns:20px minmax(120px,1fr) auto;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line)}
+#gs-session .meter{height:4px;background:var(--line);border-radius:2px;overflow:hidden}#gs-session .meter span{display:block;height:100%;background:var(--accent)}
+#gs-session .log{margin-top:18px;font-size:12px;color:var(--muted)}#gs-session pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.7 ui-monospace,monospace}
+#gs-session .tablewrap{overflow-x:auto}#gs-session table{border-collapse:collapse;width:100%;font-size:13px}
+#gs-session th,#gs-session td{border-bottom:1px solid var(--line);padding:9px 7px;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}
+#gs-session th{color:var(--muted);font-weight:400}
+#gs-session .lanes{display:grid;gap:8px}#gs-session .lane{display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;gap:8px}
+#gs-session .lane svg{width:100%;height:46px;color:var(--muted);background:var(--panel);border-radius:3px}
+#gs-session .lane.active svg,#gs-session .lane.active .label{color:var(--accent)}
+#gs-session .lane path{stroke:currentColor;fill:none;stroke-width:1}#gs-session .lane line{stroke:var(--warn);stroke-width:1}
+#gs-session .listen{display:grid;grid-template-columns:160px minmax(150px,1fr);gap:18px;align-items:center}
+#gs-session .abc{display:flex;justify-content:space-between}#gs-session .abc button{min-width:36px}
+#gs-session .path{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:12px}
+#gs-session .spectra{display:grid;grid-template-columns:1fr 1fr;gap:12px}#gs-session .spectra svg{display:block;width:100%;height:100px;background:var(--bg);color:var(--accent)}#gs-session .spectra small{display:block}
+#gs-session footer{border-top:1px solid var(--line);padding:12px 20px;color:var(--muted);font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+#gs-session .navfoot{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:14px}
+@media(max-width:720px){#gs-session .body{grid-template-columns:1fr}#gs-session aside{display:none}#gs-session main{padding:16px}#gs-session .route{gap:13px}#gs-session .route small{display:none}#gs-session .route button:not(:last-child)::after{right:-12px;top:15px}#gs-session .route svg{height:45px}}
+@media(max-width:440px){#gs-session .route{gap:7px}#gs-session .route button:not(:last-child)::after{display:none}#gs-session .route strong{font-size:11px}#gs-session main{padding:12px}#gs-session .listen{grid-template-columns:1fr}#gs-session .lane{grid-template-columns:65px minmax(0,1fr)}#gs-session header{padding:12px}#gs-session .candidate{grid-template-columns:18px minmax(100px,1fr)}#gs-session .candidate>:last-child{grid-column:2}}
+@media(pointer:coarse){#gs-session button,#gs-session select{min-height:44px}#gs-session input{min-height:28px}}
+</style>
+<p class="preview">INTERACTIVE DESIGN · illustrative data · no downloads, audio playback or file changes</p>
+<nav class="route" aria-label="Session walkthrough">
+<button type="button" data-step="0" aria-current="step"><svg viewBox="0 0 130 66" aria-hidden="true"><rect x="10" y="5" width="108" height="55" rx="4" fill="none" stroke="currentColor"/><path d="M10 16h108M20 27h70M20 37h88M20 48h37" fill="none" stroke="currentColor"/><rect x="87" y="44" width="21" height="8" fill="currentColor"/></svg><strong>1 Input</strong><small>Choose once</small></button>
+<button type="button" data-step="1"><svg viewBox="0 0 130 66" aria-hidden="true"><rect x="10" y="5" width="108" height="55" rx="4" fill="none" stroke="currentColor"/><path d="M10 16h108M22 27h35M22 38h45M22 49h28M83 27h23M83 38h17M83 49h21" stroke="currentColor"/></svg><strong>2 Search</strong><small>Find matches</small></button>
+<button type="button" data-step="2"><svg viewBox="0 0 130 66" aria-hidden="true"><rect x="10" y="5" width="108" height="55" rx="4" fill="none" stroke="currentColor"/><path d="M10 16h108M22 29h22M22 43h22" stroke="currentColor"/><rect x="53" y="25" width="50" height="5" fill="currentColor"/><rect x="53" y="39" width="28" height="5" fill="currentColor"/></svg><strong>3 Download</strong><small>N per track</small></button>
+<button type="button" data-step="3"><svg viewBox="0 0 130 66" aria-hidden="true"><rect x="10" y="5" width="108" height="55" rx="4" fill="none" stroke="currentColor"/><path d="M10 16h108M22 31h10l3-9 4 19 5-13 5 6h50M22 49h10l3-9 4 14 5-11 5 6h50" fill="none" stroke="currentColor"/><path d="M64 21v34" stroke="currentColor"/></svg><strong>4 Compare</strong><small>Measure & listen</small></button>
+<button type="button" data-step="4"><svg viewBox="0 0 130 66" aria-hidden="true"><rect x="10" y="5" width="108" height="55" rx="4" fill="none" stroke="currentColor"/><path d="M10 16h108M23 28l4 4 8-9M43 28h61M23 45h10M43 45h45" fill="none" stroke="currentColor"/><rect x="83" y="48" width="21" height="5" fill="currentColor"/></svg><strong>5 Outcome</strong><small>Replace & undo</small></button>
+</nav>
+<div class="app">
+<header><span class="brand">Groove Seeker</span><div class="row"><small>SESSION DESIGN</small><button type="button" class="quiet" id="gs-settings-button" aria-expanded="false">Settings</button></div></header>
+<div class="body">
+<aside><small>SESSIONS</small><button type="button" id="gs-new">+ New session</button><button type="button" aria-pressed="true" data-step="0">_other<small style="display:block;color:inherit">3 tracks · today</small></button><p class="meta gap">Every input keeps its runs, decisions and outcomes.</p></aside>
+<main>
+<div id="gs-settings" class="box stack" hidden><h3>Saved defaults</h3><label class="field">Audio folder<input value="M:\albums" readonly></label><label class="field">Session downloads<input value="S:\downloads\groove-seeker" readonly></label><small>Full analysis · 2 CPU workers · separate search/download concurrency</small></div>
+<div class="row between toolbar"><div><h2 id="gs-title">Upgrade your library</h2><small>_other · 3 illustrative tracks</small></div><span class="tag" id="gs-mode-label">Automatic</span></div>
+<section class="screen" data-screen="0" aria-label="Input screen">
+<div class="stack">
+<label class="field">Folder, files, playlist or recording IDs</label><div class="inputline"><select id="gs-type" aria-label="Input type"><option value="local">Music folder</option><option value="playlist">Playlist / IDs</option></select><input id="gs-path" aria-label="Input" value="M:\audio\collected\_other"><button type="button" id="gs-browse">Browse</button></div>
+<div id="gs-recent" class="box stack" hidden><small>RECENT & FAVORITES</small><button type="button" class="quiet" data-path="M:\albums">Music folder · M:\albums</button><button type="button" class="quiet" data-path="M:\audio\collected\_other">Recent · _other</button></div>
+<div class="row between"><div class="row" role="group" aria-label="Automation mode"><button type="button" id="gs-auto" aria-pressed="true">Automatic</button><button type="button" id="gs-review" aria-pressed="false">Review first</button></div><small id="gs-mode-help">Clear upgrades applied; uncertain tracks stay unchanged.</small></div>
+<div class="options"><label class="inline">Candidates / track <input id="gs-n" type="number" min="1" max="5" value="3"></label><label class="inline"><input id="gs-tags" type="checkbox" checked>Keep my tags</label><label class="inline"><input id="gs-replace" type="checkbox" checked>Replace originals</label></div>
+<details><summary>Pipeline & rules</summary><div class="stack gap"><div class="row"><span class="tag">Search</span>→<span class="tag">Download N</span>→<span class="tag">Check</span>→<span class="tag">Choose</span>→<span class="tag">Apply</span></div><small>Same version + complete audio + demonstrated improvement required for auto-replace. Missing evidence means keep the original. Verified backup required.</small><small>Up to N distinct candidates per track. Failed sources retry within a bounded budget. Spectrum and defect analysis can be configured per preset.</small><small>Keep descriptive tags and artwork; recalculate technical properties and ReplayGain. Conflicts and unsupported tags go into the session report.</small></div></details>
+<div class="box"><div class="row between"><strong id="gs-start-summary">3 tracks · up to 9 candidates</strong><span class="good">Backup enabled</span></div><small id="gs-destination">Winners return to the original folders. Reports stay in this session.</small></div>
+<div class="row between"><small>Choices remembered for next time</small><button type="button" class="primary" data-step="1">Start session</button></div>
+</div></section>
+<section class="screen" data-screen="1" aria-label="Search screen" hidden>
+<div class="row between"><strong>Searching · 2 of 3 tracks finished</strong><button type="button" class="quiet" data-pause>Pause</button></div>
+<div class="meter gap" role="progressbar" aria-label="Tracks searched" aria-valuenow="2" aria-valuemin="0" aria-valuemax="3"><span style="width:66.7%"></span></div>
+<div class="row gap"><small>Sources: Soulseek connected · ISRC provider enabled</small><button type="button" class="quiet" id="gs-filter-button" aria-label="Filter tracks" aria-expanded="false"><i data-lucide="filter" aria-hidden="true"></i></button><input id="gs-filter" placeholder="Filter tracks…" aria-label="Filter tracks" hidden></div>
+<div id="gs-search-tracks">
+<details class="track"><summary><span class="name">ADNY — Sax My Mind</span><span class="meta">6:48 · MP3</span><span class="good">12 matches</span></summary><div class="detail"><div class="candidate"><span>1</span><div>FLAC · exact ISRC<small style="display:block">Digital provider · duration agrees</small></div><span class="tag">Shortlisted</span></div><div class="candidate"><span>2</span><div>FLAC · name & duration<small style="display:block">Soulseek · version needs verification</small></div><span class="tag">Shortlisted</span></div><div class="candidate"><span>3</span><div>FLAC · alternative source<small style="display:block">Soulseek · audio duplicates checked later</small></div><span class="tag">Shortlisted</span></div><small>Metadata matches are discovery evidence, not quality verdicts.</small><details class="log"><summary>Track activity</summary><pre>ISRC lookup · 1 match
+Name + duration search · 11 matches
+Known version conflicts excluded from shortlist</pre></details></div></details>
+<details class="track"><summary><span class="name">ADNY — That Sax Song</span><span class="meta">5:11 · MP3</span><span class="good">5 matches</span></summary><div class="detail muted">Ranked by recording evidence, version and availability. Audio quality unverified.</div></details>
+<details class="track"><summary><span class="name">Alex Q — Berlin &gt; Hamburg</span><span class="meta">4:51 · OGG</span><span class="muted">Searching…</span></summary><div class="detail muted">No ISRC in source tags. Searching artist, title and duration.</div></details>
+</div><p class="meta gap">Downloads begin as each shortlist is ready.</p>
+<details class="log"><summary>Session activity</summary><pre>Scan complete · 3 recordings
+Parallel searches within source limits
+Provider failures shown separately from “no matches”</pre></details>
+</section>
+<section class="screen" data-screen="2" aria-label="Download screen" hidden>
+<div class="row between"><strong id="gs-download-progress">Downloading · 5 / 9 candidates ready</strong><button type="button" class="quiet" data-pause>Pause</button></div>
+<div class="meter gap"><span id="gs-download-bar" style="width:56%"></span></div>
+<details class="track" open><summary><span class="name">ADNY — Sax My Mind</span><span class="meta" id="gs-down-count">3 / 3 ready</span><span class="good">Analyzing</span></summary><div class="detail" id="gs-download-candidates"></div></details>
+<details class="track"><summary><span class="name">ADNY — That Sax Song</span><span class="meta" id="gs-down-second">2 / 3 ready</span><span class="muted">Downloading</span></summary><div class="detail">Transfer retries are recorded per candidate. Failed transfers do not count toward N.</div></details>
+<details class="track"><summary><span class="name">Alex Q — Berlin &gt; Hamburg</span><span class="meta">0 ready</span><span class="warn">Peer queued</span></summary><div class="detail">Wait within the saved timeout, then try the next source. Other tracks continue.</div></details>
+<div class="box gap"><small>SESSION FILES</small><div class="path">S:\downloads\groove-seeker\20261205-_other\candidates\</div><small>Original files stay untouched while downloads and checks run.</small></div>
+<details class="log"><summary>Session activity</summary><pre>Candidate A · downloaded · checksum saved
+Candidate B · downloaded · decoder check started
+Candidate C · downloaded · alignment queued
+Other track · unavailable source · retry scheduled</pre></details>
+</section>
+<section class="screen" data-screen="3" aria-label="Quality comparison screen" hidden>
+<div class="row between"><div><strong>ADNY — Sax My Mind</strong><small style="display:block">Same version · complete · A recommended</small></div><button type="button" class="primary" id="gs-pick">Use A</button></div>
+<div class="row gap"><span class="tag">Fewer detected clicks</span><small>Full track · 3 alignment anchors</small></div>
+<div class="tablewrap gap"><table aria-label="Illustrative candidate measurements"><thead><tr><th>Evidence</th><th>Original</th><th>A · recommended</th><th>B · alternative</th></tr></thead><tbody><tr><td>Audio</td><td>MP3 · 320 kbps</td><td>FLAC · 16/44.1</td><td>FLAC · 16/44.1</td></tr><tr><td>Duration</td><td>6:47.7</td><td>6:48.1</td><td>6:47.9</td></tr><tr><td>Loudness</td><td>−9.8 LUFS</td><td>−12.4 LUFS</td><td>−8.1 LUFS</td></tr><tr><td>Clicks to inspect</td><td>4</td><td>0</td><td>2</td></tr><tr><td>Initial offset</td><td>Reference</td><td>+420 ms</td><td>+180 ms</td></tr></tbody></table></div>
+<div class="row between gap"><strong id="gs-audition">Audition · A</strong><label class="inline"><input type="checkbox" id="gs-level" checked>Match loudness</label></div>
+<div class="lanes gap"><div class="lane" data-lane="0"><span class="label">Original</span><svg viewBox="0 0 600 46" preserveAspectRatio="none" role="img" aria-label="Illustrative aligned original waveform"><path></path><line x1="280" y1="0" x2="280" y2="46"/></svg></div><div class="lane active" data-lane="1"><span class="label">A · preferred</span><svg viewBox="0 0 600 46" preserveAspectRatio="none" role="img" aria-label="Illustrative aligned candidate A waveform"><path></path><line x1="280" y1="0" x2="280" y2="46"/></svg></div><div class="lane" data-lane="2"><span class="label">B</span><svg viewBox="0 0 600 46" preserveAspectRatio="none" role="img" aria-label="Illustrative aligned candidate B waveform"><path></path><line x1="280" y1="0" x2="280" y2="46"/></svg></div></div>
+<div class="listen gap"><div class="stack"><button type="button" id="gs-play">Preview play state</button><small id="gs-time">02:14 · aligned position</small></div><div><div class="abc"><button type="button" data-audition="0">Original</button><button type="button" data-audition="1" aria-pressed="true">A</button><button type="button" data-audition="2">B</button></div><label class="field"><span class="meta">Audible candidate</span><input id="gs-ab" type="range" min="0" max="2" step="1" value="1" aria-label="Audible candidate" aria-valuetext="Candidate A"></label></div></div>
+<label class="field gap"><span class="meta">Seek in aligned passage · 02:00–02:30</span><input id="gs-seek" type="range" min="120" max="150" step=".1" value="134" aria-label="Seek position"></label>
+<div class="row gap"><button type="button" id="gs-issue">Loop suspected click · 02:14</button><button type="button" id="gs-evidence-button" aria-expanded="false">Spectrum & details</button></div>
+<div id="gs-evidence" class="box gap stack" hidden><h3>Evidence behind the recommendation</h3><div class="spectra"><div><small>Original · frequency ↑</small><svg data-spectrum="0" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="Illustrative original spectrogram, 0 to 22 kilohertz over the selected passage"></svg><small>02:00 → 02:30</small></div><div><small>A · frequency ↑</small><svg data-spectrum="1" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="Illustrative candidate A spectrogram, same frequency and time scale"></svg><small>02:00 → 02:30</small></div></div><small>Illustrative spectra · 0–22 kHz · shared intensity scale</small><p class="meta">Same musical sections throughout. A’s extra 420 ms is silence, not additional music. No timing drift in this example.</p><p class="meta">Original: four suspected clicks. A: none detected. More treble alone is not the reason for preferring A.</p><label class="inline">Manual offset (ms)<input type="number" value="420" step="1" aria-label="Manual offset in milliseconds"></label><details><summary>Third candidate C</summary><p class="meta">Rejected: last 8.2 seconds of matching music missing. Retained for inspection.</p></details><small>Expanded analysis also includes drift, channel checks and gain settings. Graphics here are illustrative, not measured audio.</small></div>
+<details class="log"><summary>Track activity & analysis versions</summary><pre>Full decode · passed
+Whole-track relationship · same version
+Alignment · 3 anchors · +420 ms
+A · no suspected click events
+B · 2 suspected click events
+C · unmatched ending · excluded from automatic replacement</pre></details>
+</section>
+<section class="screen" data-screen="4" aria-label="Outcome and replacement screen" hidden>
+<div class="row between"><div><strong id="gs-outcome-title">Session complete · 1 replaced</strong><small id="gs-outcome-sub" style="display:block">1 kept · 1 optional review · nothing waiting</small></div><button type="button" id="gs-apply" class="primary" hidden>Apply 1 upgrade</button></div>
+<details class="track" open><summary><span class="name">ADNY — Sax My Mind</span><span id="gs-winner" class="good">Replaced with A</span></summary><div class="detail stack"><div class="row"><span class="tag">MP3 → FLAC</span><span id="gs-tag-status" class="meta">Your tags + artwork preserved</span></div><div><small>LIBRARY FILE</small><div class="path" id="gs-library-path">M:\audio\collected\_other\ADNY - Sax My Mind.flac</div></div><div id="gs-backup"><small>ORIGINAL BACKUP</small><div class="path">S:\downloads\groove-seeker\20261205-_other\originals\ADNY - Sax My Mind.mp3</div></div><div class="row"><button type="button" data-step="3">Compare evidence</button><button type="button" id="gs-undo">Undo replacement</button></div><details><summary>Replacement receipt</summary><div class="stack gap"><p class="meta" id="gs-receipt-text">Original hash rechecked → backup copied and verified → candidate tagged and validated → installed → reopened and verified → original path retired.</p><p class="meta">Same basename, correct extension. No unrelated destination overwritten. Receipt retains old/new hashes, paths, tags, source and decision.</p><p class="meta" id="gs-tag-receipt">Descriptive tags and artwork kept. Technical properties and ReplayGain recalculated; unsupported fields retained in a sidecar.</p></div></details></div></details>
+<details class="track"><summary><span class="name">ADNY — That Sax Song</span><span class="muted">Original kept</span></summary><div class="detail">No demonstrated improvement. Existing file unchanged. Search again or expand the candidate budget later.</div></details>
+<details class="track"><summary><span class="name">Alex Q — Berlin &gt; Hamburg</span><span class="warn">Optional review</span></summary><div class="detail">Different edit found. Original unchanged. Automatic mode completes without waiting for a decision.</div></details>
+<div class="row gap"><button type="button" id="gs-retry">Retry unresolved</button><button type="button" id="gs-files-button" aria-expanded="false">Session files</button></div>
+<div id="gs-files" class="box gap" hidden><div class="path">session.json<br>analysis/ · alignments/ · decisions.json<br>replacement-journal.json · metadata/<br>candidates/ · originals/ · logs/</div><small>Reports and undo survive closing the browser. Backups remain until explicit cleanup.</small></div>
+</section>
+<p id="gs-notice" class="meta gap" aria-live="polite"></p>
+</main></div>
+<footer><span>_other · all activity saved to this session</span><span id="gs-foot-mode">Automatic · backup required</span></footer>
+</div>
+<div class="navfoot"><button type="button" id="gs-prev">Previous screen</button><small id="gs-count">Screen 1 of 5</small><button type="button" id="gs-next">Next screen</button></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('gs-session'),$=s=>root.querySelector(s),$$=s=>[...root.querySelectorAll(s)];
+let state={step:0,mode:'auto',n:3,tags:true,replace:true,type:'local',audition:1,applied:false,undone:false};
+const titles=['Upgrade your library','Find the right recording','Collect candidates','Compare the evidence','Your library, improved'],names=['Original','A','B'];
+function persist(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{design:'Groove Seeker session',mode:state.mode,candidates:state.n,keepMetadata:state.tags,replace:state.replace},privateContent:{...state}}).catch(()=>{});}
+function say(t){$('#gs-notice').textContent=t;}
+function screen(step,save=true){state.step=Math.max(0,Math.min(4,step));$$('[data-screen]').forEach(e=>e.hidden=Number(e.dataset.screen)!==state.step);$$('.route [data-step]').forEach(e=>{if(Number(e.dataset.step)===state.step)e.setAttribute('aria-current','step');else e.removeAttribute('aria-current');});$('#gs-title').textContent=titles[state.step];$('#gs-count').textContent='Screen '+(state.step+1)+' of 5';$('#gs-prev').disabled=state.step===0;$('#gs-next').disabled=state.step===4;say('');outcome();if(save)persist();}
+function outcome(){const done=state.mode==='auto'||state.applied,replacement=state.replace&&state.type==='local';$('#gs-apply').hidden=done||state.undone;$('#gs-apply').textContent=replacement?'Apply 1 upgrade':'Save 1 winner';$('#gs-outcome-title').textContent=state.undone?'Replacement undone · original restored':done?(replacement?'Session complete · 1 replaced':'Session complete · 1 winner saved'):'Review ready · 1 proposed upgrade';$('#gs-winner').textContent=state.undone?'Original restored':done?(replacement?'Replaced with A':'Saved to session'):'A ready to apply';$('#gs-undo').hidden=!done||!replacement||state.undone;$('#gs-backup').hidden=!replacement;$('#gs-outcome-sub').textContent=state.undone?'Candidate retained · receipt updated':done?'1 kept · 1 optional review · nothing waiting':'Other tracks stay unchanged. Apply only the proposed upgrade.';$('#gs-tag-status').textContent=state.tags?'Your tags + artwork preserved':'Candidate metadata used';$('#gs-tag-receipt').textContent=state.tags?'Descriptive tags and artwork kept. Technical properties and ReplayGain recalculated; unsupported fields retained in a sidecar.':'Candidate descriptive metadata used. Original tags retained in the session snapshot. Technical properties calculated from new audio.';$('#gs-library-path').textContent=state.undone?'M:\\audio\\collected\\_other\\ADNY - Sax My Mind.mp3':replacement?'M:\\audio\\collected\\_other\\ADNY - Sax My Mind.flac':'S:\\downloads\\groove-seeker\\20261205-_other\\winners\\ADNY - Sax My Mind.flac';$('#gs-receipt-text').textContent=replacement?'Original hash rechecked → backup copied and verified → candidate tagged and validated → installed → reopened and verified → original path retired.':'Winner saved to session. Original library files unchanged.';}
+function audition(i,save=true){state.audition=i;$('#gs-ab').value=i;$('#gs-ab').setAttribute('aria-valuetext',names[i]);$('#gs-audition').textContent='Audition · '+names[i];$$('[data-audition]').forEach(e=>e.setAttribute('aria-pressed',Number(e.dataset.audition)===i));$$('[data-lane]').forEach(e=>e.classList.toggle('active',Number(e.dataset.lane)===i));if(save)persist();}
+function render(){$('#gs-auto').setAttribute('aria-pressed',state.mode==='auto');$('#gs-review').setAttribute('aria-pressed',state.mode==='review');$('#gs-mode-label').textContent=state.mode==='auto'?'Automatic':'Review first';$('#gs-mode-help').textContent=state.mode==='auto'?'Clear upgrades applied; uncertain tracks stay unchanged.':'Search, download and check automatically. Review before applying.';$('#gs-n').value=state.n;$('#gs-tags').checked=state.tags;$('#gs-replace').checked=state.replace;$('#gs-type').value=state.type;$('#gs-start-summary').textContent='3 tracks · up to '+state.n*3+' candidates';$('#gs-destination').textContent=state.replace?'Winners return to original folders. Reports stay in this session.':'Winners stay in the session. Original files are unchanged.';$('#gs-foot-mode').textContent=(state.mode==='auto'?'Automatic':'Review first')+' · '+(state.replace?'backup required':'save to session');const ready=state.n+Math.max(0,state.n-1);$('#gs-download-progress').textContent='Downloading · '+ready+' / '+state.n*3+' candidates ready';$('#gs-download-bar').style.width=ready/(state.n*3)*100+'%';$('#gs-down-count').textContent=state.n+' / '+state.n+' ready';$('#gs-down-second').textContent=Math.max(0,state.n-1)+' / '+state.n+' ready';$('#gs-download-candidates').innerHTML=Array.from({length:state.n},(_,i)=>'<div class="candidate"><span>'+String.fromCharCode(65+i)+'</span><div>FLAC · '+[43.5,42.8,41.2,44.1,43.9][i]+' MB<small style="display:block">'+(i===0?'Digital provider':'Soulseek')+' · checksum saved</small></div><span class="good">'+(i===0?'Checked':'Analysis queued')+'</span></div>').join('');outcome();audition(state.audition,false);}
+$$('[data-step]').forEach(e=>e.addEventListener('click',()=>screen(Number(e.dataset.step))));
+$('#gs-prev').onclick=()=>screen(state.step-1);$('#gs-next').onclick=()=>screen(state.step+1);
+$('#gs-auto').onclick=()=>{state.mode='auto';state.undone=false;render();persist();};$('#gs-review').onclick=()=>{state.mode='review';state.applied=false;state.undone=false;render();persist();};
+$('#gs-n').onchange=e=>{state.n=Math.min(5,Math.max(1,Number(e.target.value)||3));render();persist();};
+$('#gs-tags').onchange=e=>{state.tags=e.target.checked;render();persist();};$('#gs-replace').onchange=e=>{state.replace=e.target.checked;render();persist();};
+$('#gs-type').onchange=e=>{state.type=e.target.value;state.replace=state.type==='local';$('#gs-replace').disabled=state.type!=='local';$('#gs-path').value=state.type==='local'?'M:\\audio\\collected\\_other':'https://open.spotify.com/playlist/…';render();say(state.type==='local'?'':'Playlist inputs create a collection. Replacement requires explicitly linking local files.');persist();};
+function toggle(button,panel){const open=$(panel).hidden;$(panel).hidden=!open;$(button).setAttribute('aria-expanded',open);}
+$('#gs-settings-button').onclick=()=>toggle('#gs-settings-button','#gs-settings');$('#gs-browse').onclick=()=>{$('#gs-recent').hidden=!$('#gs-recent').hidden;};
+$$('[data-path]').forEach(e=>e.onclick=()=>{$('#gs-path').value=e.dataset.path;$('#gs-recent').hidden=true;});
+$('#gs-filter-button').onclick=()=>{toggle('#gs-filter-button','#gs-filter');if(!$('#gs-filter').hidden)$('#gs-filter').focus();};$('#gs-filter').oninput=e=>{$$('#gs-search-tracks>.track').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(e.target.value.toLowerCase()));};
+$$('[data-pause]').forEach(e=>e.onclick=()=>{const paused=e.textContent==='Pause';e.textContent=paused?'Resume':'Pause';say(paused?'Paused in the mock. Completed work stays saved.':'Resumed in the mock.');});
+$$('[data-audition]').forEach(e=>e.onclick=()=>audition(Number(e.dataset.audition)));$('#gs-ab').oninput=e=>audition(Number(e.target.value));
+function seek(t){$('#gs-time').textContent=String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t%60)).padStart(2,'0')+' · aligned position';$$('.lane line').forEach(e=>{const x=(t-120)/30*600;e.setAttribute('x1',x);e.setAttribute('x2',x);});}
+$('#gs-seek').oninput=e=>seek(Number(e.target.value));$('#gs-play').onclick=e=>{const playing=e.target.textContent==='Preview play state';e.target.textContent=playing?'Preview pause state':'Preview play state';say('Player controls are a mock; no audio is loaded. Switching keeps the shared playhead position.');};
+$('#gs-level').onchange=e=>say(e.target.checked?'Playback gain matched across corresponding music. Files unchanged.':'Original-level listening. Louder does not automatically mean better.');
+$('#gs-issue').onclick=()=>{$('#gs-seek').value=134;seek(134);audition(0);say('Loop: 02:12–02:16. Compare Original, A and B at this passage.');};
+$('#gs-evidence-button').onclick=()=>toggle('#gs-evidence-button','#gs-evidence');$('#gs-files-button').onclick=()=>toggle('#gs-files-button','#gs-files');
+$('#gs-pick').onclick=()=>{say('Candidate A selected for this track in the mock.');persist();};
+$('#gs-apply').onclick=()=>{state.applied=true;state.undone=false;outcome();say('Preview applied. No real files changed.');persist();};
+$('#gs-undo').onclick=()=>{state.undone=true;outcome();say('Undo preview: original restored, candidate retained. No real files changed.');persist();};
+$('#gs-retry').onclick=()=>{screen(1);say('Preview: retry the two unresolved tracks; retain completed upgrade.');};
+$('#gs-new').onclick=()=>{state.applied=false;state.undone=false;screen(0);say('New-session entry preview. Actual new sessions start without old results.');};
+$$('.lane path').forEach((p,l)=>{let d='';for(let x=0;x<=600;x+=3){const a=6+Math.abs(Math.sin(x*.041))*11,y=23+Math.sin(x*.7)*a*(l===2?1.15:1);d+=(x?'L':'M')+x+' '+y.toFixed(1);}p.setAttribute('d',d);});
+$$('[data-spectrum]').forEach((svg,l)=>{for(let x=0;x<30;x++)for(let y=0;y<12;y++){const r=document.createElementNS('http://www.w3.org/2000/svg','rect'),v=(.12+y/16)*(.4+.6*Math.abs(Math.sin(x*.65+y*.32)));r.setAttribute('x',x*8);r.setAttribute('y',y*100/12);r.setAttribute('width',8);r.setAttribute('height',100/12+.1);r.setAttribute('fill','currentColor');r.setAttribute('opacity',String(l===0&&y<3?v*.12:v));svg.appendChild(r);}});
+function restore(s){if(!s||typeof s!=='object')return;state={...state,...s,n:Math.min(5,Math.max(1,Number(s.n)||3)),step:Math.min(4,Math.max(0,Number(s.step)||0)),audition:Math.min(2,Math.max(0,Number(s.audition)||0))};render();screen(state.step,false);}
+render();screen(0,false);if(window.openai?.widgetState?.privateContent)restore(window.openai.widgetState.privateContent);window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState?.privateContent)restore(e.detail.globals.widgetState.privateContent);});
+const design={spacing:12};if(globalThis.Tweak){const tweak=new Tweak({container:root,onChange:()=>{$$('.track').forEach(e=>e.style.padding=design.spacing+'px 0');}});tweak.addSlider(design,'spacing',{label:'Track row spacing',min:8,max:20,step:2,unit:'px'});}
+})();
+</script>

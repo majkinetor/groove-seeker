@@ -4,6 +4,8 @@ Groove Seeker is an early cross-platform .NET 10 application for finding candida
 
 See the [audio quality comparison plan](reports/Audio%20quality%20comparison%20plan.md) for proposed whole-track checks, synchronized listening and reversible replacement. The accepted acquisition design targets **N distinct audio candidates**, continuing past duplicates until that target or a separate effort budget is reached. Tags, artwork, peers and containers do not by themselves make audio distinct; equivalent copies of the original do not advance N. This is planned behavior, not the current batch downloader behavior described below.
 
+For continuing development, read the [implementation handoff](reports/HANDOFF.md) and explore the [interactive session mockup](reports/session-walkthrough.html). Its editable source is included under reports/mockups/.
+
 ## Requirements and startup
 
 - .NET 10 SDK (or .NET and ASP.NET Core 10 runtimes for a published build).
