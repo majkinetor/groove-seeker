@@ -29,7 +29,7 @@ internal static class SoulseekDownload
             Console.WriteLine(JsonSerializer.Serialize(new { output = destination, user, remotePath, size }, new JsonSerializerOptions { WriteIndented = true }));
             return 0;
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or OperationCanceledException or Soulseek.SoulseekClientException)
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or OperationCanceledException or TimeoutException or Soulseek.SoulseekClientException)
         {
             Console.Error.WriteLine($"Download failed: {e.Message}");
             return 1;

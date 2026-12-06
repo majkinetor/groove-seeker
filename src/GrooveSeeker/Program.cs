@@ -63,8 +63,17 @@ if (args.Length == 2 && args[0] == "lookup-links")
 if (args.Length is 2 or 3 && args[0] == "verify-batch")
     return await BatchVerification.RunAsync(args[1], args.Length == 3 ? args[2] : "both");
 
-if (args.Length is 3 or 4 && args[0] == "fetch-batch" && (args.Length == 3 || args[3] == "no-fingerprint"))
-    return await BatchDownload.RunAsync(args[1], args[2], args.Length == 3);
+if (args.Length is >= 3 and <= 5 && args[0] == "fetch-batch")
+{
+    var options = args.Skip(3).ToArray();
+    var count = options.FirstOrDefault(x => x != "no-fingerprint");
+    return await BatchDownload.RunAsync(args[1], args[2], !options.Contains("no-fingerprint"), count is null ? 3 : int.Parse(count));
+}
+if (args.Length == 2 && args[0] == "audio-identity")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { path = args[1], audioIdentity = await AudioIdentity.CalculateAsync(args[1]) }));
+    return 0;
+}
 
 if (args.Length == 3 && args[0] == "archive")
     return ArchiveOutput.Run(args[1], args[2]);

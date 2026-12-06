@@ -56,7 +56,11 @@ The same operations are available from the UI or CLI. Run commands from the repo
    dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll download single-results.json 1 /separate/output/candidate.flac
    ```
 
-   For batch results, `download-batch batch-results.json RECORDING-NUMBER CANDIDATE-NUMBER OUTPUT-FILE` selects one candidate. `fetch-batch batch-results.json EXISTING-OUTPUT-DIRECTORY > download-report.json` tries up to three advertised lossless candidates, then up to two 320 kbps MP3 candidates, meeting the name/duration threshold for each recording. If an original file and `fpcalc` are available, it compares fingerprints: a very low experimental similarity triggers another attempt and retains the suspect file in `needs-review`. This threshold is not calibrated and can be wrong. It skips inputs marked for review and records every outcome. All downloaded files are **unverified**, regardless of their extension. Existing destinations are never overwritten; incomplete transfers are removed.
+   For batch results, `download-batch batch-results.json RECORDING-NUMBER CANDIDATE-NUMBER OUTPUT-FILE` selects one candidate. `fetch-batch batch-results.json EXISTING-OUTPUT-DIRECTORY [N] [no-fingerprint]` acquires up to N candidates (default 3, range 1–20), trying at most 5 × N source offers per recording. It prefers advertised lossless formats, then 320 kbps MP3, meeting the name/duration threshold. Each download is decoded completely to native-rate/channel float64 PCM for an exact audio hash. Copies with identical decoded samples, including copies of the original, do not advance the target. Tags and artwork do not affect this identity. Gain changes, leading silence and different encodings still count separately in this first version: near-equivalence grouping is unfinished.
+
+   If enabled and an original is available, the existing experimental fingerprint check rejects very low similarity. All acquired candidates remain **unverified**; no automatic replacement is performed. Each accepted candidate appears separately in results and can be verified. Duplicate/rejected files are retained, and an acquisition JSON report is saved after each attempt in the output folder. This report preserves evidence but does not yet implement automatic download resume. Existing destinations are not overwritten. The web pipeline exposes and remembers the candidate target.
+
+   `audio-identity AUDIO-FILE` prints the exact decoded-audio identity for diagnostics. It requires FFmpeg and does not alter the input.
 
 4. Check audio and export:
 
@@ -105,3 +109,7 @@ dotnet run --project tests/GrooveSeeker.Checks
 ```
 
 CI is configured for Windows, macOS and Linux; only Windows has been tested locally so far. The authenticated playlist integrations need live credentials and further verification. Automatic fingerprint decisions, calibrated spectral classification, reliable end-to-end third-party downloads, and a complete Soulseek client remain unfinished.
+
+### Quality comparison and listening
+
+Open a saved session, expand a downloaded track and choose **Quality & listen**. **Comparisons** reopens reports. Interrupted batches can use **Recover downloaded files**. Analysis includes full-file loudness/peaks, waveform and spectrograms, experimental defect warnings, full-track fingerprints and timing alignment. The player switches aligned copies, matches loudness, loops issues and saves timing notes. Optional replacement keeps a verified backup and supports Undo; automatic replacement is opt-in and retains uncertain originals. See [behavior, validation and limits](docs/architecture/quality-workflow.md).

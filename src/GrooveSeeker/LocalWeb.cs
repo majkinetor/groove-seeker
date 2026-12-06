@@ -49,7 +49,7 @@ internal static class LocalWeb
             if (address is null || !validHost) { context.Response.StatusCode = 403; return; }
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-            context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+            context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
             await next();
             }
             catch (Exception e)
@@ -72,11 +72,12 @@ internal static class LocalWeb
         });
         app.MapGet("/{asset}", async (HttpContext context, string asset) =>
         {
-            if (asset is not ("app.js" or "app.css" or "pipeline.js" or "icon.svg")) { context.Response.StatusCode = 404; return; }
+            if (asset is not ("app.js" or "app.css" or "pipeline.js" or "quality.js" or "icon.svg")) { context.Response.StatusCode = 404; return; }
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("GrooveSeeker.Web." + asset)!;
             context.Response.ContentType = asset.EndsWith(".js") ? "text/javascript; charset=utf-8" : asset.EndsWith(".svg") ? "image/svg+xml" : "text/css; charset=utf-8";
             await stream.CopyToAsync(context.Response.Body);
         });
+        QualityWeb.Map(app, token, sessionsDir);
         app.MapPost("/api/stage", async (HttpContext context, StageRequest request) =>
         {
             var origin = context.Request.Headers.Origin.ToString();
@@ -239,7 +240,7 @@ internal static class LocalWeb
         {
             var origin = context.Request.Headers.Origin.ToString();
             if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
-            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,1), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,3), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
+            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,1), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
             if (request.Arguments is null || !arities.TryGetValue(request.Command ?? "", out var count) || request.Arguments.Length < count.min || request.Arguments.Length > count.max || request.Arguments.Any(x => x is null || x.Length > 4096)) return Results.BadRequest(new { error = "Invalid command or arguments." });
             if (!await gate.WaitAsync(0)) return Results.Conflict(new { error = "Another operation is running." });
             string jobId = context.Request.Headers["X-Groove-Job"].ToString();

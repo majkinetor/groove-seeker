@@ -12,6 +12,7 @@
     <EmbeddedResource Include="Web/app.js" />
     <EmbeddedResource Include="Web/app.css" />
     <EmbeddedResource Include="Web/pipeline.js" />
+    <EmbeddedResource Include="Web/quality.js" />
     <EmbeddedResource Include="../../icon.svg" LogicalName="GrooveSeeker.Web.icon.svg" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Soulseek" Version="10.0.2" />

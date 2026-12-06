@@ -4,6 +4,7 @@ static void Check(bool value, string message) { if (!value) throw new Exception(
 var input = BatchSearch.Parse("""{"recordings":[{"artist":"X","title":"Y","durationSeconds":null,"year":null,"isrc":"AB1234500001","isrcs":["ab1234500001"],"needsReview":true},{"artists":["A","B"],"title":"C"}]}""");
 Check(input.Count == 2 && input[0].Isrcs.Length == 1 && input[0].NeedsReview && input[0].DurationSeconds is null && input[1].Artist == "A", "Input parsing failed.");
 Check(input[0].SourceMetadata?.GetProperty("isrc").GetString() == "AB1234500001", "Original metadata was not retained.");
+try { await QualityChecks.Run(); } catch(Exception e) { Console.Error.WriteLine(e); Environment.ExitCode=1; return; }
 var reference = new RecordingReference("José Artist", "Test Song", 180);
 var matching = new Soulseek.File(1, "music\\Jose Artist - Test Song.flac", 123, "flac", Array.Empty<Soulseek.FileAttribute>());
 var other = new Soulseek.File(1, "music\\Other - Different.mp3", 123, "mp3", Array.Empty<Soulseek.FileAttribute>());
@@ -18,6 +19,11 @@ try
 {
     var source = Path.Combine(root, "source"); Directory.CreateDirectory(source);
     File.WriteAllText(Path.Combine(source, "one.txt"), "content");
+    var identical = Path.Combine(root, "identical.txt"); File.WriteAllText(identical, "content");
+    var different = Path.Combine(root, "different.txt"); File.WriteAllText(different, "contents");
+    var identity = await FileIdentity.Sha256Async(Path.Combine(source, "one.txt"));
+    Check(identity == await FileIdentity.Sha256Async(identical), "Identical file bytes produced different identities.");
+    Check(identity != await FileIdentity.Sha256Async(different), "Different file bytes produced the same identity.");
     var zip = Path.Combine(root, "out.zip");
     Check(ArchiveOutput.Run(source, zip) == 0 && File.Exists(zip), "Archive creation failed.");
     var before = File.ReadAllBytes(zip);

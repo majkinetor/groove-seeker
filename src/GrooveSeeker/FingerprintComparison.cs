@@ -5,7 +5,7 @@ using System.Text.Json;
 internal static class FingerprintComparison
 {
     private record Fingerprint(double Duration, uint[] Values);
-    internal record Evidence(string First, string Second, double FirstDurationSeconds, double SecondDurationSeconds, double FingerprintBitSimilarity, int OffsetFrames, int ComparedFrames, string Note);
+    internal record Evidence(string First, string Second, double FirstDurationSeconds, double SecondDurationSeconds, double FingerprintBitSimilarity, int OffsetFrames, int ComparedFrames, string Note) { public double[] SegmentSimilarities {get;init;} = []; public double ReferenceCoverage {get;init;} }
     public static async Task<int> RunAsync(string first, string second)
     {
         try
@@ -35,15 +35,19 @@ internal static class FingerprintComparison
                 var similarity = 1.0 - differentBits / (32.0 * overlap);
                 if (similarity > best) { best = similarity; bestOffset = offset; bestOverlap = overlap; }
             }
-            return new(first, second, left.Duration, right.Duration, Math.Round(best, 4), bestOffset, bestOverlap, "Experimental similarity of raw Chromaprint bits; not a calibrated probability or proof of recording identity or source quality.");
+            var segments = new List<double>();
+            int leftStart=Math.Max(0,-bestOffset),rightStart=Math.Max(0,bestOffset);
+            for(int start=0;start<bestOverlap;start+=80) { int count=Math.Min(80,bestOverlap-start);long bits=0;for(int i=0;i<count;i++)bits+=BitOperations.PopCount(left.Values[leftStart+start+i]^right.Values[rightStart+start+i]);segments.Add(1-bits/(32.0*count)); }
+            return new Evidence(first, second, left.Duration, right.Duration, Math.Round(best, 4), bestOffset, bestOverlap, "Full-track raw Chromaprint bit similarity; not a probability or proof of source quality. Low segment scores may indicate edits, different mixes, or timing drift.") {SegmentSimilarities=segments.ToArray(),ReferenceCoverage=bestOverlap/(double)left.Values.Length};
     }
     private static async Task<Fingerprint> Calculate(string path)
     {
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("GROOVE_FPCALC") ?? "fpcalc") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        foreach (var argument in new[] { "-raw", "-json", "-length", "120", Path.GetFullPath(path) }) start.ArgumentList.Add(argument);
+        foreach (var argument in new[] { "-raw", "-json", "-length", "0", Path.GetFullPath(path) }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start fpcalc.");
         var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(QualityAnalysis.Cancellation.Value); timeout.CancelAfter(TimeSpan.FromMinutes(30));
+        try { await process.WaitForExitAsync(timeout.Token); } finally { if(!process.HasExited){process.Kill(true);await process.WaitForExitAsync();} }
         var output = await stdout; var error = await stderr;
         if (process.ExitCode != 0) throw new InvalidOperationException($"fpcalc failed: {error.Trim()}");
         using var json = JsonDocument.Parse(output);

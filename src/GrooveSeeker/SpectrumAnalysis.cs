@@ -48,7 +48,7 @@ internal static class SpectrumAnalysis
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception or TagLib.CorruptFileException or TagLib.UnsupportedFormatException)
         { Console.Error.WriteLine($"Spectrum analysis failed: {e.Message}"); return 1; }
     }
-    private static void Transform(Complex[] a)
+    internal static void Transform(Complex[] a)
     {
         int n = a.Length;
         for (int i = 1, j = 0; i < n; i++)
