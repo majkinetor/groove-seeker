@@ -21,6 +21,7 @@ internal static class QualityWeb
     private static readonly ConcurrentDictionary<string,SemaphoreSlim> Locks=new();
     private static readonly ConcurrentDictionary<string,SemaphoreSlim> SaveLocks=new();
     private static readonly ConcurrentDictionary<string,string> ComparisonFolders=new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string,(DateTime Stamp,ComparisonJob Job)> ListCache=new(StringComparer.OrdinalIgnoreCase);
     public static void ClearCache()=>ComparisonFolders.Clear();
     public static void Map(WebApplication app,string token,Func<string> getSessionsRoot,Func<string,string?> findSessionFolder,Func<bool>? allowAutoMbidOverride=null)
     {
@@ -49,6 +50,25 @@ internal static class QualityWeb
             return null;
         }
         string Folder(string id)=>TryFindFolder(id)??throw new IOException("Comparison not found");
+        var previewLocks=new System.Collections.Concurrent.ConcurrentDictionary<string,SemaphoreSlim>();
+        // Rebuilds a trimmed listening preview from the lane's source file when that file still exists.
+        async Task<bool> EnsurePreview(string id,int lane,string laneDir)
+        {
+            string flac=Path.Combine(laneDir,"preview.flac");
+            if(File.Exists(flac)||File.Exists(Path.Combine(laneDir,"preview.wav")))return true;
+            var gate=previewLocks.GetOrAdd(laneDir,_=>new SemaphoreSlim(1,1));await gate.WaitAsync();
+            try
+            {
+                if(File.Exists(flac))return true;
+                var job=JsonSerializer.Deserialize<ComparisonJob>(await File.ReadAllTextAsync(Path.Combine(Folder(id),"comparison.json")),QualityAnalysis.Json);
+                if(job is null||lane>=job.Lanes.Count||!File.Exists(job.Lanes[lane].Path))return false;
+                Directory.CreateDirectory(laneDir);string temp=Path.Combine(laneDir,"preview.tmp.flac");
+                await QualityAnalysis.Ffmpeg("-v","error","-nostdin","-y","-i",job.Lanes[lane].Path,"-map","0:a:0","-vn","-ac","2","-ar","48000","-c:a","flac","-compression_level","4",temp);
+                File.Move(temp,flac,true);AppLog.Write($"quality event=preview-rebuilt comparison={id} lane={lane}");return true;
+            }
+            catch(Exception e)when(e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException){AppLog.Write($"quality event=preview-rebuild-failed comparison={id} lane={lane} error={e.Message}");return false;}
+            finally{gate.Release();}
+        }
         async Task<ComparisonJob> Load(string id)=>JsonSerializer.Deserialize<ComparisonJob>(await File.ReadAllTextAsync(Path.Combine(Folder(id),"comparison.json")),QualityAnalysis.Json)??throw new IOException("Missing comparison");
         async Task Save(ComparisonJob job)
         {
@@ -261,7 +281,7 @@ internal static class QualityWeb
             string? sessionDir=findSessionFolder(sessionId);
             string? qualityDir=sessionDir is null?null:Path.Combine(sessionDir,"quality");
             if(qualityDir is not null&&Directory.Exists(qualityDir))
-                foreach(var file in Directory.EnumerateFiles(qualityDir,"comparison.json",SearchOption.AllDirectories))try{var j=JsonSerializer.Deserialize<ComparisonJob>(File.ReadAllText(file),QualityAnalysis.Json);if(j?.SessionId==sessionId){ComparisonFolders[j.Id]=Path.GetDirectoryName(file)!;jobs.Add(j);}}catch(IOException){}catch(JsonException){}
+                foreach(var file in Directory.EnumerateDirectories(qualityDir).Select(d=>Path.Combine(d,"comparison.json")).Where(File.Exists))try{var stamp=File.GetLastWriteTimeUtc(file);var j=ListCache.TryGetValue(file,out var hit)&&hit.Stamp==stamp?hit.Job:JsonSerializer.Deserialize<ComparisonJob>(File.ReadAllText(file),QualityAnalysis.Json);if(j is not null)ListCache[file]=(stamp,j);if(j?.SessionId==sessionId){ComparisonFolders[j.Id]=Path.GetDirectoryName(file)!;jobs.Add(j);}}catch(IOException){}catch(JsonException){}
             if(summary==true)return Results.Json(jobs.Select(j=>new{j.Id,j.State,j.Progress,j.Winner,candidateCount=j.Lanes.Count(l=>!l.Original)}),QualityAnalysis.Json);
             return Results.Json(jobs.Select(j=>new {j.Id,j.SessionId,j.State,candidateCount=j.Lanes.Count(l=>!l.Original),lanes=j.Lanes.Select(l=>new {l.Path,l.Original,exists=File.Exists(l.Path),durationSeconds=l.Metrics?.Duration,sizeBytes=l.Metrics?.Bytes,sampleRate=l.Metrics?.SampleRate,bitrateKbps=l.Metrics?.BitrateKbps,fingerprintSimilarity=l.Fingerprint?.FingerprintBitSimilarity,qualityState=l.Error is not null?"failed":l.Metrics is not null?"measured":j.State,error=l.Error})}),QualityAnalysis.Json);
         });
@@ -269,7 +289,7 @@ internal static class QualityWeb
         app.MapPost("/api/comparisons/{id}/resume",async(HttpContext c,string id)=>{if(!Auth(c))return Results.StatusCode(403);try{var job=await Load(id);if(job.State is "running" or "queued")return Results.Conflict(new{error="Already running"});job.State="queued";await Save(job);Launch(job);return Results.Json(job,QualityAnalysis.Json);}catch(Exception e){return Results.BadRequest(new{error=e.Message});}});
         app.MapGet("/api/comparisons/{id}/status",async(HttpContext c,string id)=>{if(!Auth(c))return Results.StatusCode(403);try{var j=await Load(id);bool replaced=false;string jp=Path.Combine(Folder(id),"replacement.json");if(File.Exists(jp))try{var rj=JsonSerializer.Deserialize<ReplacementJournal>(await File.ReadAllTextAsync(jp),QualityAnalysis.Json);replaced=rj?.State is "applied" or "prepared";}catch{}if(!replaced&&j.Lanes.Count>0&&j.Lanes[0].Original&&!string.IsNullOrWhiteSpace(j.Lanes[0].Path)){string orig=j.Lanes[0].Path;string? origDir=Path.GetDirectoryName(orig);string origName=Path.GetFileName(orig);string? sDir=findSessionFolder(j.SessionId);bool hasSessionBackup=sDir is not null&&File.Exists(Path.Combine(sDir,"backups",origName));bool hasLegacyBackup=!string.IsNullOrEmpty(origDir)&&File.Exists(Path.Combine(origDir,".groove-backups",origName));if(!string.IsNullOrEmpty(origDir)&&Directory.Exists(origDir)&&!File.Exists(orig)&&(hasSessionBackup||hasLegacyBackup))replaced=true;}return Results.Json(new{j.State,j.Progress,j.Outcome,j.Winner,replaced,copies=j.Lanes.Count,candidateCount=j.Lanes.Count(l=>!l.Original)},QualityAnalysis.Json);}catch(Exception e){return Results.BadRequest(new{error=e.Message});}});
         app.MapGet("/api/comparisons/{id}",async(HttpContext c,string id)=>{if(!Auth(c))return Results.StatusCode(403);try{return Results.Json(await Load(id),QualityAnalysis.Json);}catch(Exception e){return Results.BadRequest(new{error=e.Message});}});
-        app.MapGet("/api/comparisons/{id}/{lane:int}/{asset}",(HttpContext c,string id,int lane,string asset)=>
+        app.MapGet("/api/comparisons/{id}/{lane:int}/{asset}",async(HttpContext c,string id,int lane,string asset)=>
         {
             if(!Auth(c))return Results.StatusCode(403);
             if(lane<0||lane>20||asset is not ("preview.wav" or "preview.flac" or "spectrum.png"))return Results.NotFound();
@@ -281,6 +301,7 @@ internal static class QualityWeb
                 if(asset is "preview.wav" or "preview.flac")
                 {
                     string flac=Path.Combine(laneDir,"preview.flac"),wav=Path.Combine(laneDir,"preview.wav");
+                    await EnsurePreview(id,lane,laneDir);
                     if(File.Exists(flac)){file=flac;contentType="audio/flac";}
                     else if(File.Exists(wav)){file=wav;contentType="audio/wav";}
                     else return Results.NotFound();
@@ -296,6 +317,7 @@ internal static class QualityWeb
             if(!Auth(c))return Results.StatusCode(403);
             if(lane<0||lane>20||!double.IsFinite(start)||!double.IsFinite(length)||start<0||length<=0||length>120)return Results.BadRequest();
             string laneDir;try{laneDir=Path.Combine(Folder(id),lane.ToString());}catch(Exception){return Results.NotFound();}
+            await EnsurePreview(id,lane,laneDir);
             string file=Path.Combine(laneDir,"preview.flac");if(!File.Exists(file))file=Path.Combine(laneDir,"preview.wav");if(!File.Exists(file))return Results.NotFound();
             var psi=new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("GROOVE_FFMPEG")??"ffmpeg"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             foreach(var a in new[]{"-v","error","-nostdin","-ss",start.ToString("R",System.Globalization.CultureInfo.InvariantCulture),"-t",length.ToString("R",System.Globalization.CultureInfo.InvariantCulture),"-i",file,"-map","0:a:0","-vn","-c:a","pcm_s16le","-f","wav","pipe:1"})psi.ArgumentList.Add(a);
@@ -325,6 +347,62 @@ internal static class QualityWeb
                 await Save(job);
                 return Results.Json(new{winner=job.Winner,outcome=job.Outcome},QualityAnalysis.Json);
             }catch(Exception e){return Results.BadRequest(new{error=e.Message});}finally{gate.Release();}
+        });
+        (int files,long bytes,int tracks,int skipped) TrimPart(string id,string sessionDir,string part,bool dry)
+        {
+            string root=Path.GetFullPath(sessionDir).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar)+Path.DirectorySeparatorChar;
+            var cmp=OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
+            int files=0,tracks=0,skipped=0;long bytes=0;
+            void Del(string full){try{long size=new FileInfo(full).Length;if(!dry)File.Delete(full);bytes+=size;files++;}catch(Exception e)when(e is IOException or UnauthorizedAccessException){AppLog.Write($"trim event=delete-error path={full} error={e.Message}");}}
+            var opts=new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint};
+            if(part=="backups"){string b=Path.Combine(sessionDir,"backups");if(Directory.Exists(b))foreach(var f in Directory.EnumerateFiles(b,"*",opts))Del(f);if(!dry&&Directory.Exists(b))try{Directory.Delete(b,true);}catch(IOException){}return(files,bytes,0,0);}
+            string qualityDir=Path.Combine(sessionDir,"quality");
+            if(Directory.Exists(qualityDir))foreach(var file in Directory.EnumerateFiles(qualityDir,"comparison.json",SearchOption.AllDirectories))
+            {
+                ComparisonJob? job;try{job=JsonSerializer.Deserialize<ComparisonJob>(File.ReadAllText(file),QualityAnalysis.Json);}catch(Exception e)when(e is IOException or JsonException){continue;}
+                if(job is null||job.SessionId!=id)continue;
+                if(job.State is "queued" or "running"){skipped++;continue;}
+                int before=files;
+                if(part=="previews")
+                {
+                    foreach(var f in Directory.EnumerateFiles(Path.GetDirectoryName(file)!,"preview.*",opts))Del(f);
+                }
+                else if(part=="candidates")
+                {
+                    if(job.Winner is not int w)continue;
+                    string keep=w>=0&&w<job.Lanes.Count?job.Lanes[w].Path:"";
+                    foreach(var lane in job.Lanes)
+                    {
+                        if(lane.Original||string.Equals(lane.Path,keep,cmp))continue;
+                        string full;try{full=Path.GetFullPath(lane.Path);}catch(ArgumentException){continue;}
+                        if(full.StartsWith(root,cmp)&&File.Exists(full))Del(full);
+                    }
+                }
+                if(files>before)tracks++;
+            }
+            if(!dry)AppLog.Write($"trim session={id} part={part} files={files} bytes={bytes}");
+            return(files,bytes,tracks,skipped);
+        }
+        app.MapGet("/api/sessions/{id}/usage",(HttpContext c,string id)=>
+        {
+            if(!Auth(c))return Results.StatusCode(403);
+            if(!Guid.TryParseExact(id,"N",out _))return Results.BadRequest(new{error="Invalid session ID."});
+            string? dir=findSessionFolder(id);if(dir is null)return Results.NotFound(new{error="Session not found."});
+            var opts=new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint};
+            long Size(string sub,string pattern="*"){string d=Path.Combine(dir,sub);long n=0;if(Directory.Exists(d))foreach(var f in new DirectoryInfo(d).EnumerateFiles(pattern,opts))try{n+=f.Length;}catch(IOException){}return n;}
+            long total=0;foreach(var f in new DirectoryInfo(dir).EnumerateFiles("*",opts))try{total+=f.Length;}catch(IOException){}
+            long downloads=Size("downloads"),quality=Size("quality"),previews=Size("quality","preview.*"),backups=Size("backups");
+            var cand=TrimPart(id,dir,"candidates",true);
+            return Results.Json(new{total,downloads,unselected=cand.bytes,unselectedFiles=cand.files,kept=downloads-cand.bytes,previews,analysis=quality-previews,backups,other=total-downloads-quality-backups});
+        });
+        app.MapPost("/api/sessions/{id}/trim",(HttpContext c,string id,bool? dryRun,string? part)=>
+        {
+            if(!Auth(c))return Results.StatusCode(403);
+            if(!Guid.TryParseExact(id,"N",out _))return Results.BadRequest(new{error="Invalid session ID."});
+            part??="candidates";if(part is not ("candidates" or "previews" or "backups"))return Results.BadRequest(new{error="Unknown part."});
+            string? dir=findSessionFolder(id);if(dir is null)return Results.NotFound(new{error="Session not found."});
+            var r=TrimPart(id,dir,part,dryRun==true);
+            return Results.Json(new{files=r.files,bytes=r.bytes,tracks=r.tracks,skipped=r.skipped});
         });
         app.MapPost("/api/comparisons/{id}/replace",async(HttpContext c,string id,DecisionRequest request)=>
         {

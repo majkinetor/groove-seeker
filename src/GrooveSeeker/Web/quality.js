@@ -153,6 +153,7 @@ async function qualityPoll(id){
     const total=comparisonJob.lanes?.length||1;
     const done=(comparisonJob.lanes||[]).filter(l=>l.metrics||l.error).length;
     const pct=Math.max(4,Math.min(98,Math.round((done/total)*100)));
+    const keepScroll=[comparisonDialog,...comparisonDialog.querySelectorAll('*')].filter(n=>n.scrollTop>0).map(n=>[n===comparisonDialog?null:n.className,n.scrollTop]);
     qualityShell(comparisonJob.lanes?.[0]?.path?.split(/[\\/]/).pop()||'',`${done}/${total} copies`,[],true);
     const body=el('div',null,'q-progress-body');
     const head=el('div',null,'q-prog-head');
@@ -164,6 +165,7 @@ async function qualityPoll(id){
     foot.append(button('Cancel',()=>qualityRequest(`/api/comparisons/${id}/cancel`,{}),'q-btn'));
     body.append(foot);
     comparisonDialog.append(body);
+    for(const [cls,top] of keepScroll){const n=cls==null?comparisonDialog:comparisonDialog.querySelector('.'+String(cls).trim().split(/\s+/).join('.'));if(n)n.scrollTop=top}
     qualityTimer=setTimeout(()=>qualityPoll(id).catch(e=>comparisonDialog.append(el('p',e.message))),1200);
   }else{
     syncQualityWinnerToSession(comparisonJob.id,comparisonJob.winner??null);
@@ -193,8 +195,14 @@ function qualityCtxTimeFor(i,laneTime){
   return qualityStart+(laneTime-offset)/rate-qualityPosition;
 }
 
+function qualityLimiter(){
+  if(qualityAudio._limiter)return qualityAudio._limiter;
+  const c=qualityAudio.createDynamicsCompressor();
+  c.threshold.value=-1.5;c.knee.value=0;c.ratio.value=20;c.attack.value=0.002;c.release.value=0.1;
+  c.connect(qualityAudio.destination);qualityAudio._limiter=c;return c;
+}
 function qualityGainFor(i){
-  if(!qualityGains[i]){const g=qualityAudio.createGain();g.gain.value=0;g.connect(qualityAudio.destination);qualityGains[i]=g;qualityMix();}
+  if(!qualityGains[i]){const g=qualityAudio.createGain();g.gain.value=0;g.connect(qualityLimiter());qualityGains[i]=g;qualityMix();}
   return qualityGains[i];
 }
 
@@ -209,6 +217,7 @@ function qualityStartSource(i,buf,bufStart,when,kind){
   if(qualityPosition+when-qualityStart<0||at<0){const wait=Math.max(0,-at/rate);startAt=when+wait;at=0;}
   if(at>=buf.duration)return null;
   source.start(startAt,at);
+  source._lane=i;source._kind=kind;
   qualitySources.push(source);
   qualityLaneSrc[i]={source,kind,end:bufStart+buf.duration,pending:false};
   return source;
@@ -281,7 +290,7 @@ function qualityOnFull(i,generation){
   if(s.kind!=='win')return;
   const when=qualityAudio.currentTime+0.06;
   const next=qualityStartSource(i,qualityBuffers[i],0,when,'full');
-  if(next)try{s.source.stop(when)}catch{}
+  if(next)qualitySources.forEach(x=>{if(x!==next&&x._lane===i&&x._kind==='win')try{x.stop(when)}catch{}});
 }
 
 function qualityEnsureLane(i,generation){
@@ -364,8 +373,8 @@ function qualityMix(){
   if(!comparisonJob)return;
   const matched=$('qualityMatched')?.checked!==false;
   const metrics=comparisonJob.lanes.map(l=>l.metrics?{...l.metrics,lufs:l.matchedLufs??l.metrics.lufs}:null);
-  let target=-23;
-  for(const m of metrics)if(m?.lufs!=null&&m.truePeakDb!=null)target=Math.min(target,m.lufs-m.truePeakDb-1);
+  // a common streaming level; a limiter on the output catches peaks the gain pushes past full scale
+  const target=-14;
   if(qualityAudio){
     qualityGains.forEach((g,i)=>{
       if(!g)return;
@@ -568,14 +577,16 @@ async function qualitySetWinner(i){
   if(msg)msg.textContent=next!=null?`Selected ${letter} as winner (double-click again to clear).`:'Winner selection cleared.';
 
   const jobId=comparisonJob.id;
+  syncQualityWinnerToSession(jobId,next);
   try{
     const res=await qualityRequest(`/api/comparisons/${jobId}/winner`,{winner:next});
+    if((res.winner??null)!==next)syncQualityWinnerToSession(jobId,res.winner??null);
     if(!comparisonJob||comparisonJob.id!==jobId)return;
     comparisonJob.winner=res.winner??null;
     if(res.outcome)comparisonJob.outcome=res.outcome;
     qualityUpdateWinnerUi();
-    syncQualityWinnerToSession(jobId,comparisonJob.winner);
   }catch(e){
+    syncQualityWinnerToSession(jobId,prevWinner);
     if(comparisonJob&&comparisonJob.id===jobId){
       comparisonJob.winner=prevWinner;comparisonJob.outcome=prevOutcome;
       qualityApplyWinnerClasses();
@@ -725,7 +736,7 @@ function qualityBuildTable(){
     tr.append(el('td',fmt||'—'));
     const specTd=el('td');
     if(m){
-      const sp=qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate);
+      const sp=qualityFakeLossless(qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate),lane.path);
       const tag=el('span',sp.text,'q-tag '+sp.cls);
       tag.title=sp.tip;
       specTd.append(tag);
@@ -930,6 +941,8 @@ function qualityBuildVisuals(){
   qualityApplyZoom();
 }
 
+function qualityFakeLossless(sp,path){const k=/~(\d+(?:\.\d+)?)\s*kHz/.exec(sp?.text||'');if(k&&Number(k[1])<19&&/\.(flac|wav|aiff?|alac|ape|wv|m4a)$/i.test(path||'')&&!/\.m4a$/i.test(path||''))return{text:`Fake lossless? ~${k[1]} kHz`,cls:'warn',tip:`Lossless file with a ~${k[1]} kHz cutoff: probably converted from a lossy MP3/AAC source.
+`+(sp.tip||'')};return sp}
 function qualityShortSpectrum(verdict,spectral,sampleRate){
   const bands=spectral?.bandDensityDb;
   const bandTip=Array.isArray(bands)&&bands.length>14
@@ -1054,7 +1067,7 @@ function qualityBuildDetails(){
     });
     addRow('Spectrum','High-frequency cutoff heuristic (hover for full note)',(td,lane)=>{
       const m=lane.metrics;if(!m){td.textContent='—';return}
-      const s=qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate);
+      const s=qualityFakeLossless(qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate),lane.path);
       const tag=el('span',s.text,'q-tag '+s.cls);
       tag.title=s.tip;
       td.append(tag);

@@ -9,7 +9,7 @@ internal static class AudioIdentity
         using var tags = TagLib.File.Create(path);
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("GROOVE_FFMPEG") ?? "ffmpeg")
         { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in new[] { "-v", "error", "-xerror", "-i", Path.GetFullPath(path), "-map", "0:a:0", "-vn", "-c:a", "pcm_f64le", "-f", "f64le", "pipe:1" }) start.ArgumentList.Add(arg);
+        foreach (var arg in new[] { "-v", "error", "-i", Path.GetFullPath(path), "-map", "0:a:0", "-vn", "-c:a", "pcm_f64le", "-f", "f64le", "pipe:1" }) start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start ffmpeg.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(QualityAnalysis.Cancellation.Value); timeout.CancelAfter(TimeSpan.FromMinutes(20));
         var errors = process.StandardError.ReadToEndAsync();

@@ -4,7 +4,7 @@ using System.Text.Json;
 internal record InputRecording(string? Path, string? Artist, string? Title, double? DurationSeconds, string? Album, int? Year, string[] Isrcs, string? MusicBrainzRecordingId, string? SourceUrl = null, string? OriginalTitle = null, bool NeedsReview = false, JsonElement? SourceMetadata = null);
 internal static class BatchSearch
 {
-    public static async Task<int> RunAndFetchAsync(string path, string limitText, string checkpointPath, string outputDirectory, bool compareFingerprints = true, int target = 3)
+    public static async Task<int> RunAndFetchAsync(string path, string limitText, string checkpointPath, string outputDirectory, bool compareFingerprints = true, int target = 3, HashSet<int>? skipTracks = null)
     {
         try
         {
@@ -67,6 +67,7 @@ internal static class BatchSearch
             var dlTasksSync = new object();
             void EnqueueDownload(object searchItem, int trackNumber)
             {
+                if (skipTracks?.Contains(trackNumber) == true) return;
                 using var raw = JsonSerializer.SerializeToDocument(searchItem, camel);
                 var fields=raw.RootElement.EnumerateObject().ToDictionary(p=>p.Name,p=>(object)p.Value.Clone());
                 if(raw.RootElement.TryGetProperty("recording",out var rec)&&rec.TryGetProperty("sourceMetadata",out var meta)&&meta.ValueKind==JsonValueKind.Object)

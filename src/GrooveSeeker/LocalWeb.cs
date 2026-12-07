@@ -312,7 +312,8 @@ internal static class LocalWeb
                         string? labelText = root.TryGetProperty("label", out var lblProp) && lblProp.ValueKind == System.Text.Json.JsonValueKind.String ? lblProp.GetString() : Path.GetFileName(dir);
                         if (string.IsNullOrEmpty(idText) || !Guid.TryParseExact(idText, "N", out _)) continue;
                         sessionFolders[idText] = dir;
-                        sessions.Add(new { id = idText, label = labelText, updated = File.GetLastWriteTimeUtc(file), sizeBytes = SessionSize(dir) });
+                        string? nameText = root.TryGetProperty("name", out var nmProp) && nmProp.ValueKind == System.Text.Json.JsonValueKind.String ? nmProp.GetString() : null;
+                        sessions.Add(new { id = idText, label = labelText, name = nameText, updated = File.GetLastWriteTimeUtc(file), sizeBytes = SessionSize(dir) });
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { }
                 }
@@ -382,6 +383,29 @@ internal static class LocalWeb
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { AppLog.Write($"request event=handled-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
             finally { if (temp is not null) try { File.Delete(temp); } catch (IOException) { } }
+        });
+        app.MapPost("/api/sessions/{id}/rename", async (HttpContext context, string id, RenameSessionRequest request) =>
+        {
+            var origin = context.Request.Headers.Origin.ToString();
+            if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
+            if (!Guid.TryParseExact(id, "N", out _)) return Results.BadRequest(new { error = "Invalid session ID." });
+            string? name = request.Name?.Trim();
+            if (name is { Length: > 200 }) return Results.BadRequest(new { error = "Name is too long." });
+            try
+            {
+                string? folder = FindSessionFolder(id);
+                string? file = folder is null ? null : Path.Combine(folder, "session.json");
+                if (file is null || !File.Exists(file)) return Results.NotFound(new { error = "Session not found." });
+                var node = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(file)) as System.Text.Json.Nodes.JsonObject;
+                if (node is null) return Results.BadRequest(new { error = "Invalid session file." });
+                if (string.IsNullOrEmpty(name)) node.Remove("name"); else node["name"] = name;
+                string temp = Path.Combine(folder!, ".session-" + Guid.NewGuid().ToString("N") + ".tmp");
+                await File.WriteAllTextAsync(temp, node.ToJsonString());
+                File.Move(temp, file, true);
+                AppLog.Write($"session event=rename id={id} name={name}");
+                return Results.Json(new { ok = true });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return Results.BadRequest(new { error = e.Message }); }
         });
         app.MapDelete("/api/sessions/{id}", (HttpContext context, string id) =>
         {
@@ -458,7 +482,7 @@ internal static class LocalWeb
         {
             var origin = context.Request.Headers.Origin.ToString();
             if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
-            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,6), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
+            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,7), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
             if (request.Arguments is null || !arities.TryGetValue(request.Command ?? "", out var count) || request.Arguments.Length < count.min || request.Arguments.Length > count.max || request.Arguments.Any(x => x is null || x.Length > 4096)) return Results.BadRequest(new { error = "Invalid command or arguments." });
             if (!await gate.WaitAsync(0)) return Results.Conflict(new { error = "Another operation is running." });
             string jobId = context.Request.Headers["X-Groove-Job"].ToString();
@@ -530,3 +554,4 @@ internal static class LocalWeb
         return 0;
     }
 }
+sealed record RenameSessionRequest(string? Name);
