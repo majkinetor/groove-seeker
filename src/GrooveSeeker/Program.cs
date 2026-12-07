@@ -1,5 +1,7 @@
+using System.Text;
 using System.Text.Json;
 
+try { Console.OutputEncoding = new UTF8Encoding(false); } catch (IOException) { }
 try { return await ExecuteAsync(args); }
 catch (Exception e)
 {

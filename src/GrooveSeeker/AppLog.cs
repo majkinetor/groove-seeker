@@ -5,7 +5,13 @@ using System.Text.RegularExpressions;
 internal static class AppLog
 {
     private static readonly object Sync = new();
-    private static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrooveSeeker", "logs");
+    private static string _directoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GrooveSeeker", "logs");
+
+    public static void SetDirectory(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        lock (Sync) _directoryPath = Path.GetFullPath(path);
+    }
 
     public static void Write(string message)
     {
@@ -13,8 +19,8 @@ internal static class AppLog
         {
             lock (Sync)
             {
-                Directory.CreateDirectory(DirectoryPath);
-                string file = Path.Combine(DirectoryPath, $"server-{DateTime.Now:yyyy-MM-dd}.log");
+                Directory.CreateDirectory(_directoryPath);
+                string file = Path.Combine(_directoryPath, $"server-{DateTime.Now:yyyy-MM-dd}.log");
                 string safe = message.Replace('\r', ' ').Replace('\n', ' ');
                 safe = Regex.Replace(safe, @"(?i)\bBearer\s+[^\s,;]+", "Bearer [redacted]");
                 safe = Regex.Replace(safe, @"(?i)\b(password|token|api[_-]?key|secret|signature|credential)\s*[=:]\s*[^\s&,;]+", "$1=[redacted]");

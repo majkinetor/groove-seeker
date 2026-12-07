@@ -19,15 +19,41 @@ internal static class SoulseekSearch
         }
     }
 
+    internal static string NormalizeAsciiQuery(string query)
+    {
+        var b = new System.Text.StringBuilder(query.Length);
+        foreach (var c in query.Normalize(System.Text.NormalizationForm.FormD))
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
+            if (c is '\'' or '\u2018' or '\u2019' or '`') continue;
+            b.Append(char.IsLetterOrDigit(c) ? c : ' ');
+        }
+        return System.Text.RegularExpressions.Regex.Replace(b.ToString(), @"\s+", " ").Trim();
+    }
+
     public static async Task<SearchCandidate[]> SearchAsync(SoulseekClient client, string query, RecordingReference? reference)
     {
-        var candidates = new System.Collections.Concurrent.ConcurrentBag<SearchCandidate>();
-        await client.SearchAsync(new SearchQuery(query), response =>
+        var byKey = new System.Collections.Concurrent.ConcurrentDictionary<string, SearchCandidate>(StringComparer.OrdinalIgnoreCase);
+        async Task RunQuery(string q)
         {
-            foreach (var file in response.Files)
-                candidates.Add(CandidateRanker.Evaluate(reference, response.Username, file, response.HasFreeUploadSlot, response.QueueLength));
-        });
-        return candidates.OrderByDescending(c => c.MatchScore).ThenByDescending(c => c.AdvertisedLossless).ThenByDescending(c => c.FreeSlot).ThenBy(c => c.QueueLength).ThenBy(c => c.Path, StringComparer.Ordinal).ToArray();
+            await client.SearchAsync(new SearchQuery(q), response =>
+            {
+                foreach (var file in response.Files)
+                {
+                    if (!FileTraversal.IsAudioFile(file.Filename)) continue;
+                    var evaluated = CandidateRanker.Evaluate(reference, response.Username, file, response.HasFreeUploadSlot, response.QueueLength);
+                    byKey.TryAdd($"{response.Username}\0{file.Filename}", evaluated);
+                }
+            });
+        }
+        await RunQuery(query);
+        string ascii = NormalizeAsciiQuery(query);
+        if (!string.IsNullOrWhiteSpace(ascii) && !string.Equals(ascii, query.Trim(), StringComparison.OrdinalIgnoreCase))
+            await RunQuery(ascii);
+        var preferred = byKey.Values.ToArray();
+        bool enough320 = preferred.Where(c => c.MatchScore >= .8 && c.BitrateKbps >= 320 && string.Equals(System.IO.Path.GetExtension(c.Path), ".mp3", StringComparison.OrdinalIgnoreCase)).Select(c=>c.User).Distinct().Take(3).Count() >= 3;
+        if(enough320) preferred=preferred.Where(c=>!string.Equals(System.IO.Path.GetExtension(c.Path),".mp3",StringComparison.OrdinalIgnoreCase)||c.BitrateKbps is null or >=320).ToArray();
+        return preferred.OrderByDescending(c => c.MatchScore).ThenByDescending(c => c.AdvertisedLossless).ThenByDescending(c => c.BitrateKbps).ThenByDescending(c => c.FreeSlot).ThenBy(c => c.QueueLength).ThenBy(c => c.Path, StringComparer.Ordinal).ToArray();
     }
 
     public static async Task<SoulseekClient> ConnectAsync()

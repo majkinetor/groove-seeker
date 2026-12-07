@@ -1,6 +1,7 @@
 internal static class FileTraversal
 {
-    private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".flac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff", ".m4a", ".m4b", ".aac", ".wma", ".ape", ".wv" };
+    private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".flac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff", ".m4a", ".m4b", ".aac", ".wma", ".ape", ".wv", ".alac" };
+    public static bool IsAudioFile(string? path) => !string.IsNullOrWhiteSpace(path) && AudioExtensions.Contains(Path.GetExtension(path));
     public static IEnumerable<string> AudioFiles(string root, Action<string, string> onError)
     {
         var pending = new Stack<string>();
@@ -10,11 +11,11 @@ internal static class FileTraversal
         {
             var directory = pending.Pop();
             string[] files = [], directories = [];
-            try { files = Directory.EnumerateFiles(directory, "*", options).Where(p => AudioExtensions.Contains(Path.GetExtension(p))).Order(StringComparer.OrdinalIgnoreCase).ToArray(); }
+            try { files = Directory.EnumerateFiles(directory, "*", options).Where(p => AudioExtensions.Contains(Path.GetExtension(p)) && !Path.GetFileName(p).StartsWith(".groove-prepared-", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToArray(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { onError(directory, e.Message); }
             try { directories = Directory.EnumerateDirectories(directory, "*", options).OrderDescending(StringComparer.OrdinalIgnoreCase).ToArray(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { onError(directory, e.Message); }
-            foreach (var child in directories) pending.Push(child);
+            foreach (var child in directories) if (!string.Equals(Path.GetFileName(child), ".groove-backups", StringComparison.OrdinalIgnoreCase)) pending.Push(child);
             foreach (var file in files) yield return file;
         }
     }

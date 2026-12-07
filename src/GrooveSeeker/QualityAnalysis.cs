@@ -9,6 +9,7 @@ internal record QualityMetrics(string Path, string Hash, string AudioIdentity, i
     double[] ChannelDc, double[] ChannelRmsDb, double StereoCorrelation, double[] Envelope, List<AudioEvent> Events, string SpectrumVerdict, string[] Notes) { public int Version {get;init;} public SpectralEvidence? Spectral {get;init;} }
 internal static class QualityAnalysis
 {
+    internal const int CurrentVersion = 5;
     internal static readonly AsyncLocal<CancellationToken> Cancellation = new();
     internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
     internal static async Task<string> Ffmpeg(params string[] args)
@@ -34,7 +35,7 @@ internal static class QualityAnalysis
     {
         Directory.CreateDirectory(folder);
         string hash = await FileIdentity.Sha256Async(path), cache = System.IO.Path.Combine(folder,"metrics.json");
-        if (File.Exists(cache)) { var old = JsonSerializer.Deserialize<QualityMetrics>(await File.ReadAllTextAsync(cache), Json); if (old?.Version == 2 && old.Hash == hash && File.Exists(System.IO.Path.Combine(folder,"preview.wav")) && File.Exists(System.IO.Path.Combine(folder,"alignment.f32")) && File.Exists(System.IO.Path.Combine(folder,"spectrum.png"))) return old; }
+        if (File.Exists(cache)) { var old = JsonSerializer.Deserialize<QualityMetrics>(await File.ReadAllTextAsync(cache), Json); if (old?.Version == CurrentVersion && old.Hash == hash && File.Exists(System.IO.Path.Combine(folder,"preview.wav")) && File.Exists(System.IO.Path.Combine(folder,"alignment.f32")) && File.Exists(System.IO.Path.Combine(folder,"spectrum.png"))) return old; }
         using var tags = TagLib.File.Create(path);
         int rate = tags.Properties.AudioSampleRate, channels = tags.Properties.AudioChannels;
         if (rate <= 0 || channels is < 1 or > 8 || tags.Properties.Duration.TotalHours > 4) throw new InvalidDataException("Unsupported rate, channels, or duration (maximum four hours).");
@@ -47,7 +48,7 @@ internal static class QualityAnalysis
         try { result = InspectPcm(pcm,path,hash,rate,channels,Metric("input_i"),Metric("input_tp"),Metric("input_lra")); var spectral=QualitySpectrum.Analyze(pcm,rate,channels); result=result with{Spectral=spectral,SpectrumVerdict=spectral.Verdict}; }
         finally { if(File.Exists(pcm))File.Delete(pcm); }
         progress("Audio identity and listening preview: " + System.IO.Path.GetFileName(path));
-        result = result with { Version=2, AudioIdentity = await AudioIdentity.CalculateAsync(path), Notes=result.Notes.Concat(new[]{(await Ffmpeg("-version")).Split('\n')[0],"Analysis algorithm: quality-v2; alignment: three-anchor normalized waveform correlation at 2 kHz."}).ToArray() };
+        result = result with { Version=CurrentVersion, AudioIdentity = await AudioIdentity.CalculateAsync(path), Notes=result.Notes.Concat(new[]{(await Ffmpeg("-version")).Split('\n')[0],$"Analysis algorithm: quality-v{CurrentVersion}; alignment: three-anchor normalized waveform correlation at 2 kHz."}).ToArray() };
         await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-ac","2","-ar","48000","-c:a","pcm_s16le",System.IO.Path.Combine(folder,"preview.wav"));
         await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-ac","1","-ar","2000","-f","f32le",System.IO.Path.Combine(folder,"alignment.f32"));
         progress("Full-track spectrogram: " + System.IO.Path.GetFileName(path));
@@ -60,7 +61,7 @@ internal static class QualityAnalysis
     {
         using var reader = new BinaryReader(File.OpenRead(pcm));
         long frames=reader.BaseStream.Length/(4*channels), index=0; int window=Math.Max(1,rate/50);
-        var sums=new double[channels]; var powers=new double[channels]; var prev=new double[channels]; var prev2=new double[channels]; var residual=new double[channels]; var clipped=new int[channels];
+        var sums=new double[channels]; var powers=new double[channels]; var prev=new double[channels]; var prev2=new double[channels]; var residual=new double[channels]; var fastResidual=new double[channels]; var localPower=new double[channels]; var lastImpulse=Enumerable.Repeat(-(long)rate,channels).ToArray(); int impulseCooldown=Math.Max(1,rate/10); var clipped=new int[channels];
         double peak=0,cross=0; var envelope=new List<double>();var events=new List<AudioEvent>();double quietStart=-1;double blockPower=0;int blockFrames=0;long clicks=0;var channelBlock=new double[channels];var channelQuiet=Enumerable.Repeat(-1.0,channels).ToArray();long clicksThisSecond=0;
         void Event(string kind,double start,double end,int c,string detail) { if(events.Count<2000) events.Add(new(kind,Math.Max(0,start),end,c,detail)); }
         var frame=new double[channels];
@@ -74,11 +75,12 @@ internal static class QualityAnalysis
                 clipped[c]=Math.Abs(x)>=0.9999?clipped[c]+1:0;
                 if(clipped[c]==3)Event("clipping",(index-2)/(double)rate,index/(double)rate,c,"Three consecutive near-full-scale samples; inspect intentional distortion.");
                 double r=Math.Abs(x-2*prev[c]+prev2[c]);
-                if(index>rate && r>0.15 && r>15*Math.Max(residual[c],0.0001)) { clicks++;clicksThisSecond++; if(clicks%20==1)Event("impulse",index/(double)rate,index/(double)rate,c,"High prediction residual; percussion can cause false positives. Sampled 1 in 20 events."); }
-                residual[c]=residual[c]*0.999+r*0.001;prev2[c]=prev[c];prev[c]=x;
+                double localRms=Math.Sqrt(localPower[c]);
+                if(index>rate && index-lastImpulse[c]>=impulseCooldown && r>0.035 && r>30*Math.Max(residual[c],0.0002) && r>18*Math.Max(fastResidual[c],0.0002) && (Math.Abs(x)>7*Math.Max(localRms,0.001) || r>1.2)) { clicks++;clicksThisSecond++;lastImpulse[c]=index; Event("impulse",index/(double)rate,index/(double)rate,c,"Isolated click/pop standing sharply above local background; inspect for vinyl pop or digital glitch."); }
+                residual[c]=residual[c]*0.9995+r*0.0005;fastResidual[c]=fastResidual[c]*0.99+r*0.01;localPower[c]=localPower[c]*0.9995+(x*x)*0.0005;prev2[c]=prev[c];prev[c]=x;
             }
             if(channels>=2)cross+=frame[0]*frame[1];index++;blockFrames++;
-            if(index%rate==0){if(clicksThisSecond>20)Event("crackle",index/(double)rate-1,index/(double)rate,-1,$"{clicksThisSecond} impulses in one second; dense percussion may cause this.");clicksThisSecond=0;}
+            if(index%rate==0){if(clicksThisSecond>=6)Event("crackle",index/(double)rate-1,index/(double)rate,-1,$"{clicksThisSecond} isolated clicks/pops in one second; possible vinyl crackle or digital dropouts.");clicksThisSecond=0;}
             if(blockFrames==window||index==frames)
             {
                 double rms=Math.Sqrt(blockPower/blockFrames);envelope.Add(rms);
@@ -86,12 +88,12 @@ internal static class QualityAnalysis
                     if(crms>=0.0001&&channelQuiet[c]>=0){double end=(index-blockFrames)/(double)rate;if(end-channelQuiet[c]>=.06&&rms>.001)Event("channel-gap",channelQuiet[c],end,c,"Channel silence while other channels carry audio; inspect intentional stereo effects.");channelQuiet[c]=-1;}channelBlock[c]=0;}
 
                 if(rms<0.0001&&quietStart<0)quietStart=(index-blockFrames)/(double)rate;
-                if(rms>=0.0001&&quietStart>=0) { if(index/(double)rate-quietStart>=0.06)Event("silence",quietStart,(index-blockFrames)/(double)rate,-1,"Below -80 dBFS; may be a musical rest or gap.");quietStart=-1; }
+                if(rms>=0.0001&&quietStart>=0) { if((index-blockFrames)/(double)rate-quietStart>=1.0)Event("silence",quietStart,(index-blockFrames)/(double)rate,-1,"Below -80 dBFS for >= 1 s; may be a musical rest or gap.");quietStart=-1; }
                 blockPower=0;blockFrames=0;
             }
         }
         if(frames==0)throw new InvalidDataException("Empty decoded audio");
-        if(quietStart>=0)Event("silence",quietStart,frames/(double)rate,-1,"Trailing silence");
+        if(quietStart>=0 && frames/(double)rate-quietStart>=1.0)Event("silence",quietStart,frames/(double)rate,-1,"Trailing silence (>= 1 s)");
         double rmsAll=Math.Sqrt(powers.Sum()/(frames*channels));
         if(envelope.Take(5).Average()>0.01)Event("boundary",0,0.1,-1,"Audio starts above -40 dBFS; possible abrupt start or album segue.");
         if(envelope.TakeLast(5).Average()>0.01)Event("boundary",Math.Max(0,frames/(double)rate-0.1),frames/(double)rate,-1,"Audio ends above -40 dBFS; possible abrupt end or album segue.");

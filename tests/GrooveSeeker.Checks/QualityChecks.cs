@@ -19,7 +19,7 @@ internal static class QualityChecks
             string original=Path.Combine(root,"original.wav"),candidate=Path.Combine(root,"candidate.flac"),analysis=Path.Combine(root,"analysis"),journal=Path.Combine(root,"journal");Directory.CreateDirectory(journal);
             await QualityAnalysis.Ffmpeg("-v","error","-f","lavfi","-i","sine=frequency=440:duration=3:sample_rate=44100","-c:a","pcm_s16le",original);
             await QualityAnalysis.Ffmpeg("-v","error","-i",original,"-af","volume=0.5",candidate);
-            using(var tags=TagLib.File.Create(original)){tags.Tag.Title="Original title";tags.Save();}
+            using(var tags=TagLib.File.Create(original)){tags.Tag.Title="Original title";if(tags.GetTag(TagLib.TagTypes.Id3v2,true) is TagLib.Id3v2.Tag id3){TagLib.Id3v2.UserTextInformationFrame.Get(id3,"mm_tags",true).Text=["World","Latin"];TagLib.Id3v2.UserTextInformationFrame.Get(id3,"MM_META",true).Text=["ftrack"];}tags.Save();}
             var first=await QualityAnalysis.Analyze(original,Path.Combine(analysis,"0"),_=>{});var second=await QualityAnalysis.Analyze(candidate,Path.Combine(analysis,"1"),_=>{});
             Check(Math.Abs(first.Duration-3)<.01&&first.Lufs is not null,"Full-file loudness / duration absent");
             Check(Math.Abs((second.Lufs!.Value-first.Lufs!.Value)+6.02)<.3,"Loudness delta wrong for half gain");
@@ -34,7 +34,7 @@ internal static class QualityChecks
             lanes[1].Metrics=policyCandidate;lanes[1].Alignment=lanes[1].Alignment! with{SharedEnd=1};Check(QualityPolicy.Choose(lanes).Candidate==-1,"Truncated candidate passed policy");
             var applied=await AudioReplacement.Apply(first,second,journal,true);
             Check(!File.Exists(original)&&File.Exists(applied.Destination)&&File.Exists(applied.Backup),"Replacement paths incorrect");
-            using(var tags=TagLib.File.Create(applied.Destination))Check(tags.Tag.Title=="Original title","Metadata not preserved");
+            using(var tags=TagLib.File.Create(applied.Destination)){Check(tags.Tag.Title=="Original title","Metadata not preserved");var xiph=tags.GetTag(TagLib.TagTypes.Xiph) as TagLib.Ogg.XiphComment;Check(xiph?.GetFirstField("MM_TAGS")=="World"&&xiph?.GetFirstField("MM_META")=="ftrack","Custom tags not preserved");}
             await AudioReplacement.Undo(journal);
             Check(File.Exists(original)&&!File.Exists(applied.Destination)&&await FileIdentity.Sha256Async(original)==first.Hash,"Undo did not restore exact original bytes");
             string sameOriginal=Path.Combine(root,"library.flac"),sameJournal=Path.Combine(root,"same-journal");Directory.CreateDirectory(sameJournal);File.Copy(candidate,sameOriginal);
