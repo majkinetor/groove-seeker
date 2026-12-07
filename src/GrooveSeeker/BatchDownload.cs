@@ -87,7 +87,15 @@ internal static class BatchDownload
         var referencePath = Text(recording, "path");
         if (review) { addReport(new { number, artist, title, referencePath, status = "needs-review", path = (string?)null, reason = "Input interpretation requires review." }); await saveAsync(); return; }
         if (Text(result, "status") != "searched") { addReport(new { number, artist, title, referencePath, status = "not-searched", path = (string?)null, reason = Text(result, "reason") ?? "Input was not searched." }); await saveAsync(); return; }
-        var eligible = result.GetProperty("candidates").EnumerateArray().Where(c => c.TryGetProperty("matchScore", out var score) && score.ValueKind == JsonValueKind.Number && score.GetDouble() >= 0.8).ToArray();
+        double refSeconds = recording.TryGetProperty("durationSeconds", out var rd) && rd.ValueKind == JsonValueKind.Number ? rd.GetDouble() : 0;
+        bool PlausibleLength(JsonElement c)
+        {
+            if (refSeconds <= 0) return true;
+            if (c.TryGetProperty("durationSeconds", out var cd) && cd.ValueKind == JsonValueKind.Number && Math.Abs(cd.GetDouble() - refSeconds) > 10) return false;
+            // 320 kbps MP3 is 40 kB/s; lossless is larger. Anything far below that cannot hold the whole track (snippets, previews, truncated files).
+            return !(c.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.GetInt64() < refSeconds * 40000 * 0.8);
+        }
+        var eligible = result.GetProperty("candidates").EnumerateArray().Where(c => c.TryGetProperty("matchScore", out var score) && score.ValueKind == JsonValueKind.Number && score.GetDouble() >= 0.8 && PlausibleLength(c)).ToArray();
         var choices = eligible.Where(IsLossless).OrderByDescending(c => c.GetProperty("matchScore").GetDouble()).Concat(eligible.Where(IsHighBitrateMp3).OrderByDescending(c => c.GetProperty("matchScore").GetDouble())).Take(target * 5).ToArray();
         if (choices.Length == 0) { addReport(new { number, artist, title, referencePath, status = "not-found", path = (string?)null, reason = "No advertised lossless or 320 kbps MP3 candidate met the name and duration threshold." }); await saveAsync(); return; }
         var trackSync = new object();

@@ -290,6 +290,24 @@ internal static class QualityWeb
                 return Results.File(file,contentType,enableRangeProcessing:true);
             }catch(ArgumentException){return Results.NotFound();}
         });
+        // A short decoded slice of a lane's preview, so listening starts at once while the full preview loads in the background.
+        app.MapGet("/api/comparisons/{id}/{lane:int}/window.wav",async(HttpContext c,string id,int lane,double start,double length)=>
+        {
+            if(!Auth(c))return Results.StatusCode(403);
+            if(lane<0||lane>20||!double.IsFinite(start)||!double.IsFinite(length)||start<0||length<=0||length>120)return Results.BadRequest();
+            string laneDir;try{laneDir=Path.Combine(Folder(id),lane.ToString());}catch(Exception){return Results.NotFound();}
+            string file=Path.Combine(laneDir,"preview.flac");if(!File.Exists(file))file=Path.Combine(laneDir,"preview.wav");if(!File.Exists(file))return Results.NotFound();
+            var psi=new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("GROOVE_FFMPEG")??"ffmpeg"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var a in new[]{"-v","error","-nostdin","-ss",start.ToString("R",System.Globalization.CultureInfo.InvariantCulture),"-t",length.ToString("R",System.Globalization.CultureInfo.InvariantCulture),"-i",file,"-map","0:a:0","-vn","-c:a","pcm_s16le","-f","wav","pipe:1"})psi.ArgumentList.Add(a);
+            using var p=System.Diagnostics.Process.Start(psi);if(p is null)return Results.Problem("Cannot start FFmpeg");
+            _=p.StandardError.ReadToEndAsync();
+            var ms=new MemoryStream();
+            try{await p.StandardOutput.BaseStream.CopyToAsync(ms,c.RequestAborted);await p.WaitForExitAsync(c.RequestAborted);}
+            finally{if(!p.HasExited)try{p.Kill(true);}catch{}}
+            if(p.ExitCode!=0||ms.Length<=44)return Results.NotFound();
+            c.Response.Headers.CacheControl="private, max-age=86400, immutable";
+            return Results.File(ms.ToArray(),"audio/wav");
+        });
         app.MapPost("/api/comparisons/{id}/notes",async(HttpContext c,string id,LaneNoteRequest request)=>
         {
             if(!Auth(c))return Results.StatusCode(403);var gate=Locks.GetOrAdd(id,_=>new(1,1));if(!await gate.WaitAsync(0))return Results.Conflict(new{error="Analysis still running"});

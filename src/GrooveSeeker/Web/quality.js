@@ -16,7 +16,8 @@ function qualityStop(){
   if(qualityPlaying&&qualityAudio)qualityPosition=Math.max(0,qualityPosition+qualityAudio.currentTime-qualityStart);
   qualityPlaying=false;
   for(const s of qualitySources)try{s.stop()}catch{}
-  qualitySources=[];qualityGains=[];
+  for(const g of qualityGains)try{g?.disconnect()}catch{}
+  qualitySources=[];qualityGains=[];qualityLaneSrc=[];qualityLoadUi();
   const btn=$('qualityPlay');if(btn)btn.textContent='▶';
   const hub=comparisonDialog?.querySelector('.radial-hub');if(hub)hub.classList.remove('playing');
   const hs=$('qualityHubState');if(hs)hs.textContent='▶';
@@ -32,7 +33,7 @@ function qualitySyncUrl(id){
 
 function qualityClose(){
   qualityGeneration++;qualityLoading=false;qualityAbort?.abort();qualityAbort=null;qualityDecoding.clear();clearTimeout(qualityTimer);qualityStop();
-  qualityAudio?.close();qualityAudio=null;qualityBuffers=[];qualityLoadedLanes=[];
+  qualityAudio?.close();qualityAudio=null;qualityBuffers=[];qualityLoadedLanes=[];qualityWindows=[];qualityLoad=[];qualityWinFetch.clear();
   for(const url of qualityUrls)URL.revokeObjectURL(url);
   qualityUrls=[];qualitySpectrumUrls=[];comparisonJob=null;qualityStandby.clear();
   qualityLoopStart=null;qualityLoopEnd=null;qualityLoopEnabled=false;
@@ -170,24 +171,117 @@ async function qualityPoll(id){
   }
 }
 
-function qualityAttachLane(i,buffer,generation){
-  if(generation!==qualityGeneration||!qualityPlaying||!qualityAudio||!comparisonJob||!buffer||qualityGains[i])return;
+// Listening starts from short decoded windows of each lane (the server cuts them at the playhead), chained one after another,
+// while each lane's full preview downloads and decodes in the background with its progress shown; once a full preview is
+// in, the lane moves to it sample-accurately. So switching to a lane that is still loading plays at once.
+let qualityWindows=[],qualityLaneSrc=[],qualityLoad=[],qualityWinFetch=new Map();
+const QUALITY_WIN_FIRST=12,QUALITY_WIN_NEXT=30,QUALITY_WIN_AHEAD=8;
+
+function qualityLaneMap(i){
   const lane=comparisonJob.lanes[i],map=lane.alignment;
   const trusted=map&&map.confidence>=.65&&map.residualMs<15;
-  const rate=trusted?map.rate:1,offset=(trusted?map.offsetSeconds:0)+lane.offsetMs/1000;
+  return{rate:trusted?map.rate:1,offset:(trusted?map.offsetSeconds:0)+lane.offsetMs/1000};
+}
+// the lane's own time (seconds into its preview) at an AudioContext time
+function qualityLaneTimeAt(i,ctxTime){
+  const{rate,offset}=qualityLaneMap(i);
+  return offset+Math.max(0,qualityPosition+ctxTime-qualityStart)*rate;
+}
+// the AudioContext time at which the lane reaches a lane time
+function qualityCtxTimeFor(i,laneTime){
+  const{rate,offset}=qualityLaneMap(i);
+  return qualityStart+(laneTime-offset)/rate-qualityPosition;
+}
+
+function qualityGainFor(i){
+  if(!qualityGains[i]){const g=qualityAudio.createGain();g.gain.value=0;g.connect(qualityAudio.destination);qualityGains[i]=g;qualityMix();}
+  return qualityGains[i];
+}
+
+// plays buf (which starts at lane time bufStart) on lane i from AudioContext time `when`
+function qualityStartSource(i,buf,bufStart,when,kind){
+  const{rate}=qualityLaneMap(i);
+  const source=qualityAudio.createBufferSource();
+  source.buffer=buf;source.playbackRate.value=rate;
+  source.connect(qualityGainFor(i));
+  let at=qualityLaneTimeAt(i,when)-bufStart,startAt=when;
+  // the lane begins later than the reference (a negative lane time): wait for it
+  if(qualityPosition+when-qualityStart<0||at<0){const wait=Math.max(0,-at/rate);startAt=when+wait;at=0;}
+  if(at>=buf.duration)return null;
+  source.start(startAt,at);
+  qualitySources.push(source);
+  qualityLaneSrc[i]={source,kind,end:bufStart+buf.duration,pending:false};
+  return source;
+}
+
+async function qualityFetchWindow(i,start,length,generation){
+  const key=`${i}:${start.toFixed(3)}`;
+  if(qualityWinFetch.has(key))return qualityWinFetch.get(key);
+  const jobId=comparisonJob?.id;
+  if(!qualityAbort)qualityAbort=new AbortController();
+  const p=(async()=>{
+    try{
+      const r=await authorizedFetch(`/api/comparisons/${jobId}/${i}/window.wav?start=${start.toFixed(3)}&length=${length}`,{headers:{'X-Groove-Token':token},signal:qualityAbort.signal});
+      if(!r.ok)return null;
+      const data=await r.arrayBuffer();
+      if(generation!==qualityGeneration||!qualityAudio||comparisonJob?.id!==jobId)return null;
+      const buf=await qualityAudio.decodeAudioData(data);
+      if(generation!==qualityGeneration)return null;
+      const w={buf,start,end:start+buf.duration};
+      qualityWindows[i]=w;
+      return w;
+    }finally{qualityWinFetch.delete(key);}
+  })();
+  qualityWinFetch.set(key,p);
+  return p;
+}
+
+// starts lane i on the playing transport: its full preview when it is in, else a window at the playhead
+async function qualityAttachLane(i,generation){
+  if(generation!==qualityGeneration||!qualityPlaying||!qualityAudio||!comparisonJob?.lanes[i]?.metrics||qualityLaneSrc[i])return;
+  const now=qualityAudio.currentTime,when=Math.max(now+0.02,qualityStart);
+  if(qualityBuffers[i]){qualityStartSource(i,qualityBuffers[i],0,when,'full');return}
+  const wait={source:null,kind:'wait',end:0,pending:true};qualityLaneSrc[i]=wait;qualityLoadUi();
+  const laneT=Math.max(0,qualityLaneTimeAt(i,when));
+  let w=qualityWindows[i];
+  if(!(w&&w.start<=laneT&&w.end-laneT>2))w=await qualityFetchWindow(i,laneT,QUALITY_WIN_FIRST,generation).catch(()=>null);
+  // a seek meanwhile restarted the lane: this window is for the old position
+  if(generation!==qualityGeneration||!qualityPlaying||qualityLaneSrc[i]!==wait)return;
+  qualityLaneSrc[i]=null;
+  if(qualityBuffers[i]){qualityStartSource(i,qualityBuffers[i],0,Math.max(qualityAudio.currentTime+0.02,qualityStart),'full')}
+  else if(w)qualityStartSource(i,w.buf,w.start,Math.max(qualityAudio.currentTime+0.02,qualityStart),'win');
+  qualityLoadUi();
+}
+
+// a lane playing from windows gets its next window before the current one runs out, scheduled right at its end
+function qualityChainWindows(generation){
+  if(!qualityPlaying||!qualityAudio)return;
   const now=qualityAudio.currentTime;
-  const curPos=Math.max(0,qualityPosition+Math.max(0,now-qualityStart));
-  const startAt=Math.max(now+0.02,qualityStart);
-  const posAtStart=curPos+Math.max(0,startAt-now);
-  const source=qualityAudio.createBufferSource(),gain=qualityAudio.createGain();
-  source.buffer=buffer;source.playbackRate.value=rate;
-  source.connect(gain).connect(qualityAudio.destination);
-  gain.gain.value=0;
-  const at=offset+posAtStart*rate;
-  const delay=Math.max(0,-at/rate);
-  if(at<buffer.duration)source.start(startAt+delay,Math.max(0,at));
-  qualitySources[i]=source;qualityGains[i]=gain;
-  qualityMix();
+  qualityLaneSrc.forEach((s,i)=>{
+    if(!s||s.kind!=='win'||s.pending)return;
+    const left=s.end-qualityLaneTimeAt(i,now);
+    if(left>QUALITY_WIN_AHEAD)return;
+    const dur=comparisonJob.lanes[i]?.metrics?.duration;
+    if(dur&&s.end>=dur-0.05)return;
+    s.pending=true;
+    const from=s.end;
+    qualityFetchWindow(i,from,QUALITY_WIN_NEXT,generation).then(w=>{
+      if(!w||generation!==qualityGeneration||!qualityPlaying||qualityLaneSrc[i]!==s)return;
+      if(qualityBuffers[i])return;// the full preview took over meanwhile
+      qualityStartSource(i,w.buf,w.start,Math.max(qualityAudio.currentTime+0.01,qualityCtxTimeFor(i,from)),'win');
+    }).catch(()=>{s.pending=false});
+  });
+}
+
+// the full preview is in: a lane on windows moves to it at a scheduled moment, so nothing is heard
+function qualityOnFull(i,generation){
+  if(generation!==qualityGeneration||!qualityPlaying||!qualityAudio)return;
+  const s=qualityLaneSrc[i];
+  if(!s){qualityAttachLane(i,generation);return}
+  if(s.kind!=='win')return;
+  const when=qualityAudio.currentTime+0.06;
+  const next=qualityStartSource(i,qualityBuffers[i],0,when,'full');
+  if(next)try{s.source.stop(when)}catch{}
 }
 
 function qualityEnsureLane(i,generation){
@@ -198,16 +292,30 @@ function qualityEnsureLane(i,generation){
   const signal=qualityAbort.signal;
   const p=(async()=>{
     try{
+      qualityLoad[i]={phase:'download',p:0};qualityLoadUi();
       const response=await authorizedFetch(`/api/comparisons/${jobId}/${i}/preview.wav`,{headers:{'X-Groove-Token':token},signal});
       if(!response.ok)throw Error('Preview unavailable');
-      const data=await response.arrayBuffer();
+      const total=Number(response.headers.get('Content-Length'))||0;
+      let data;
+      if(total&&response.body){
+        const out=new Uint8Array(total),reader=response.body.getReader();let got=0,last=0;
+        for(;;){
+          const{done,value}=await reader.read();if(done)break;
+          if(got+value.length>out.length)throw Error('Preview size changed');
+          out.set(value,got);got+=value.length;
+          if(got-last>total/100){last=got;qualityLoad[i]={phase:'download',p:got/total};qualityLoadUi();}
+        }
+        data=out.buffer.slice(0,got);
+      }else data=await response.arrayBuffer();
       if(generation!==qualityGeneration||!qualityAudio||comparisonJob?.id!==jobId)return null;
+      qualityLoad[i]={phase:'decode',p:1};qualityLoadUi();
       const buf=await qualityAudio.decodeAudioData(data);
       if(generation!==qualityGeneration||comparisonJob?.id!==jobId)return null;
-      qualityBuffers[i]=buf;
+      qualityBuffers[i]=buf;qualityLoad[i]={phase:'done',p:1};
       if(!qualityLoadedLanes.includes(i))qualityLoadedLanes.push(i);
       return buf;
-    }finally{qualityDecoding.delete(i);}
+    }catch(e){if(generation===qualityGeneration)qualityLoad[i]={phase:'error',p:0};throw e}
+    finally{qualityDecoding.delete(i);qualityLoadUi();}
   })();
   qualityDecoding.set(i,p);
   return p;
@@ -216,25 +324,40 @@ function qualityEnsureLane(i,generation){
 async function qualityPreloadAll(generation){
   const all=qualityActiveIndices().filter(i=>comparisonJob?.lanes?.[i]?.metrics&&!qualityBuffers[i]);
   if(!all.length)return;
-  if(all.includes(qualitySelected)){
-    try{
-      const first=await qualityEnsureLane(qualitySelected,generation);
-      if(first)qualityAttachLane(qualitySelected,first,generation);
-    }catch{}
-  }
-  const rest=all.filter(i=>i!==qualitySelected&&!qualityBuffers[i]);
+  // the lane being heard first, then the others, two at a time
+  const order=[...all.filter(i=>i===qualitySelected),...all.filter(i=>i!==qualitySelected)];
+  for(const i of order)if(!qualityDecoding.has(i))qualityLoad[i]={phase:'queued',p:0};
+  qualityLoadUi();
   let idx=0;
   const worker=async()=>{
-    while(idx<rest.length){
+    while(idx<order.length){
       if(generation!==qualityGeneration)return;
-      const i=rest[idx++];
+      const i=order[idx++];
       try{
         const buf=await qualityEnsureLane(i,generation);
-        if(buf)qualityAttachLane(i,buf,generation);
+        if(buf)qualityOnFull(i,generation);
       }catch{}
     }
   };
-  for(let k=0;k<Math.min(1,rest.length);k++)worker();
+  for(let k=0;k<Math.min(2,order.length);k++)worker();
+}
+
+// each copy's row shows its full preview's loading, and whether it plays from a window meanwhile
+function qualityLoadUi(){
+  if(!comparisonDialog)return;
+  for(const tr of comparisonDialog.querySelectorAll('.q-table tbody tr[data-copy-index]')){
+    const i=Number(tr.dataset.copyIndex),l=qualityLoad[i],td=tr.firstElementChild;if(!td)continue;
+    let tag=td.querySelector('.q-load');
+    const busy=l&&(l.phase==='download'||l.phase==='decode'||l.phase==='queued'),failed=l?.phase==='error';
+    if(!busy&&!failed){tag?.remove();continue}
+    if(!tag){tag=el('span',null,'q-load');tag.append(el('span',null,'q-load-text'),el('span',null,'q-load-bar'));td.append(tag);}
+    const s=qualityLaneSrc[i];
+    const live=s?.kind==='win'?'streaming · ':s?.kind==='wait'?'buffering · ':'';
+    tag.querySelector('.q-load-text').textContent=failed?'load failed':live+(l.phase==='decode'?'decoding':l.phase==='queued'?'queued':`${Math.round(l.p*100)}%`);
+    tag.style.setProperty('--p',`${Math.round((l.p||0)*100)}%`);
+    tag.classList.toggle('is-failed',failed);
+    tag.title=failed?'The full preview did not load; windows still play':'The full preview loads in the background; until then this copy plays from short windows';
+  }
 }
 
 function qualityMix(){
@@ -270,6 +393,7 @@ function qualityMix(){
   for(const cell of comparisonDialog.querySelectorAll('[data-matrix-lane]')){
     cell.classList.toggle('is-active',Number(cell.dataset.matrixLane)===qualitySelected);
   }
+  qualityLoadUi();
 }
 
 async function qualitySelectLane(i,scrollVisual=false){
@@ -280,13 +404,10 @@ async function qualitySelectLane(i,scrollVisual=false){
     const plot=comparisonDialog.querySelector(`.plot-card[data-visual-lane="${i}"][data-visual-kind="wave"]`)||comparisonDialog.querySelector(`.plot-card[data-visual-lane="${i}"]`);
     if(plot)plot.scrollIntoView({block:'nearest',behavior:'smooth'});
   }
-  if(qualityPlaying&&!qualityGains[i]){
-    const gen=qualityGeneration;
-    try{
-      const buf=await qualityEnsureLane(i,gen);
-      if(buf)qualityAttachLane(i,buf,gen);
-    }catch{}
-  }
+  // the chosen copy's full preview loads next, ahead of the queue
+  const gen=qualityGeneration;
+  if(qualityPlaying&&!qualityLaneSrc[i])qualityAttachLane(i,gen);
+  if(qualityAudio&&!qualityBuffers[i])qualityEnsureLane(i,gen).then(buf=>{if(buf)qualityOnFull(i,gen)}).catch(()=>{});
 }
 
 async function qualityToggle(){
@@ -300,15 +421,18 @@ async function qualityToggle(){
     if(!qualityAudio)qualityAudio=new AudioContext();
     await qualityAudio.resume();
     if(!qualityBuffers.length)qualityBuffers=new Array(comparisonJob.lanes.length).fill(null);
-    if(!qualityBuffers[qualitySelected]){
+    if(!qualityBuffers[qualitySelected]&&comparisonJob.lanes[qualitySelected]?.metrics){
       if(btn)btn.textContent='…';
-      await qualityEnsureLane(qualitySelected,generation);
+      const{rate,offset}=qualityLaneMap(qualitySelected);
+      const laneT=Math.max(0,offset+qualityPosition*rate),w=qualityWindows[qualitySelected];
+      if(!(w&&w.start<=laneT&&w.end-laneT>2))await qualityFetchWindow(qualitySelected,laneT,QUALITY_WIN_FIRST,generation).catch(()=>null);
     }
     if(generation!==qualityGeneration)return;
     qualityStart=qualityAudio.currentTime+0.05;
-    qualitySources=[];qualityGains=[];
+    qualitySources=[];qualityGains=[];qualityLaneSrc=[];
     qualityPlaying=true;
-    qualityBuffers.forEach((buffer,i)=>{if(buffer)qualityAttachLane(i,buffer,generation)});
+    qualityAttachLane(qualitySelected,generation);
+    for(const i of qualityActiveIndices())if(i!==qualitySelected)qualityAttachLane(i,generation);
     if(btn)btn.textContent='❚❚';
     const hub=comparisonDialog?.querySelector('.radial-hub');if(hub)hub.classList.add('playing');
     const hs=$('qualityHubState');if(hs)hs.textContent='❚❚';
@@ -326,6 +450,7 @@ function qualityTick(){
   if(!qualityPlaying||!comparisonDialog?.open)return;
   const position=Math.max(0,qualityPosition+qualityAudio.currentTime-qualityStart);
   updateGraphPlayheads(position);
+  qualityChainWindows(qualityGeneration);
   if(qualityLoopEnabled&&qualityLoopStart!=null&&qualityLoopEnd!=null&&qualityLoopEnd>qualityLoopStart&&position>=qualityLoopEnd){
     qualityStop();qualityPosition=qualityLoopStart;qualityToggle();return;
   }
@@ -363,9 +488,7 @@ function qualityToggleStandby(i){
     }
   }
   const wasPlaying=qualityPlaying;
-  if(wasPlaying&&!qualityLoadedLanes.includes(qualitySelected)){
-    qualityStop();qualityGeneration++;qualityBuffers=[];qualityLoadedLanes=[];
-  }
+  if(wasPlaying&&!qualityLaneSrc[qualitySelected])qualityAttachLane(qualitySelected,qualityGeneration);
   qualityUpdateWinnerUi();
   qualityRebuildInteractive();
   qualityMix();
@@ -397,10 +520,12 @@ async function syncQualityWinnerToSession(comparisonId,winner,replaced){
     qRun.time=Date.now();
     changed=true;
   }
+  const cs=typeof activeSession!=='undefined'?activeSession?.comparisonStates?.[comparisonId]:null;
+  if(cs&&winner!==undefined&&cs.winner!==winner){cs.winner=winner;changed=true}
   if(changed){
-    if(typeof saveSession==='function')await saveSession();
     if(typeof drawRuns==='function')drawRuns();
     if(current&&typeof render==='function')render(current);
+    if(typeof saveSession==='function')await saveSession();
   }
 }
 
@@ -1093,7 +1218,7 @@ function qualityRebuildInteractive(){
 }
 
 async function renderQuality(job){
-  qualityGeneration++;qualityStop();qualityBuffers=[];qualityLoadedLanes=[];
+  qualityGeneration++;qualityStop();qualityBuffers=[];qualityLoadedLanes=[];qualityWindows=[];qualityLoad=[];qualityWinFetch.clear();
   qualityPosition=0;qualitySelected=Math.max(0,job.lanes.findIndex(l=>l.metrics));
   qualityStandby.clear();qualityLoopStart=null;qualityLoopEnd=null;qualityLoopEnabled=false;
   qualityDetailsTab='matrix';qualityOpenEventKey=null;qualityZoom=1;qualityPan=0;

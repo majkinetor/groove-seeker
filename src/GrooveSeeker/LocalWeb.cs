@@ -12,6 +12,7 @@ internal record WebPreferences(string MusicFolder, string? RootFolder = null, bo
 internal record ClientLogRequest(string Message);
 internal static class LocalWeb
 {
+    private static readonly string BuildTime = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "BuildTime")?.Value ?? "dev";
     private static long SessionSize(string folder)
     {
         long bytes = 0;
@@ -143,7 +144,7 @@ internal static class LocalWeb
             using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("GrooveSeeker.Web.index.html") ?? throw new InvalidOperationException("UI resource missing.");
             using var reader = new StreamReader(resource);
             context.Response.ContentType = "text/html; charset=utf-8";
-            await context.Response.WriteAsync((await reader.ReadToEndAsync()).Replace("__TOKEN__", token, StringComparison.Ordinal));
+            await context.Response.WriteAsync((await reader.ReadToEndAsync()).Replace("__TOKEN__", token, StringComparison.Ordinal).Replace("__BUILD__", BuildTime, StringComparison.Ordinal));
         });
         app.MapGet("/sessions/{id}", async (HttpContext context,string id) =>
         {
@@ -151,7 +152,7 @@ internal static class LocalWeb
             using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("GrooveSeeker.Web.index.html")!;
             using var reader=new StreamReader(resource);
             context.Response.ContentType="text/html; charset=utf-8";
-            await context.Response.WriteAsync((await reader.ReadToEndAsync()).Replace("__TOKEN__",token,StringComparison.Ordinal));
+            await context.Response.WriteAsync((await reader.ReadToEndAsync()).Replace("__TOKEN__",token,StringComparison.Ordinal).Replace("__BUILD__", BuildTime, StringComparison.Ordinal));
         });
         app.MapGet("/{asset}", async (HttpContext context, string asset) =>
         {

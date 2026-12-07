@@ -88,7 +88,11 @@ internal static class BatchSearch
             }
             try
             {
-                for (int i = 0; i < searchResults.Count; i++) EnqueueDownload(searchResults[i], i + 1);
+                for (int i = 0; i < searchResults.Count; i++)
+                {
+                    LogErr(RestoredResultLine(i, searchResults[i]));
+                    EnqueueDownload(searchResults[i], i + 1);
+                }
                 int firstIndex = searchResults.Count;
                 var completed = new object?[pending.Length];
                 await Parallel.ForEachAsync(Enumerable.Range(0, pending.Length), new ParallelOptions { MaxDegreeOfParallelism = 2 }, async (index, cancellation) =>
@@ -171,6 +175,7 @@ internal static class BatchSearch
             }
             var pending = recordings.Skip(results.Count).Take(Math.Max(0, limit - results.Count)).ToArray();
             var client = pending.Any(r => !string.IsNullOrWhiteSpace(r.Artist) && !string.IsNullOrWhiteSpace(r.Title)) ? await SoulseekSearch.ConnectAsync() : null;
+            for (int i = 0; i < results.Count; i++) Console.Error.WriteLine(RestoredResultLine(i, results[i]));
             int firstIndex = results.Count;
             var completed = new object?[pending.Length];
             using var saveGate = new SemaphoreSlim(1, 1);
@@ -219,6 +224,17 @@ internal static class BatchSearch
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
         { Console.Error.WriteLine($"Batch search failed: {e.Message}"); return 1; }
+    }
+
+    private static string RestoredResultLine(int index, object restored)
+    {
+        if (restored is JsonElement el && el.TryGetProperty("candidates", out var cands) && cands.ValueKind == JsonValueKind.Array && cands.GetArrayLength() > 100)
+        {
+            var f = el.EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value);
+            f["candidates"] = cands.EnumerateArray().Take(100).ToArray(); f["totalCandidates"] = cands.GetArrayLength(); f["previewOnly"] = true;
+            restored = f;
+        }
+        return "GROOVE_RESULT:" + JsonSerializer.Serialize(new { index, item = restored }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
     }
 
     private static async Task SaveCheckpoint(string path, string hash, List<object> results, bool overwrite)
