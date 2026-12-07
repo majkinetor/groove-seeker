@@ -12,6 +12,15 @@ internal record WebPreferences(string MusicFolder, string? RootFolder = null, bo
 internal record ClientLogRequest(string Message);
 internal static class LocalWeb
 {
+    private static long SessionSize(string folder)
+    {
+        long bytes = 0;
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", options))
+            try { bytes += file.Length; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        return bytes;
+    }
+
     public static async Task<int> RunAsync()
     {
         string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -302,7 +311,7 @@ internal static class LocalWeb
                         string? labelText = root.TryGetProperty("label", out var lblProp) && lblProp.ValueKind == System.Text.Json.JsonValueKind.String ? lblProp.GetString() : Path.GetFileName(dir);
                         if (string.IsNullOrEmpty(idText) || !Guid.TryParseExact(idText, "N", out _)) continue;
                         sessionFolders[idText] = dir;
-                        sessions.Add(new { id = idText, label = labelText, updated = File.GetLastWriteTimeUtc(file) });
+                        sessions.Add(new { id = idText, label = labelText, updated = File.GetLastWriteTimeUtc(file), sizeBytes = SessionSize(dir) });
                     }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { }
                 }
@@ -373,6 +382,31 @@ internal static class LocalWeb
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { AppLog.Write($"request event=handled-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
             finally { if (temp is not null) try { File.Delete(temp); } catch (IOException) { } }
         });
+        app.MapDelete("/api/sessions/{id}", (HttpContext context, string id) =>
+        {
+            var origin = context.Request.Headers.Origin.ToString();
+            if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
+            if (!Guid.TryParseExact(id, "N", out _)) return Results.BadRequest(new { error = "Invalid session ID." });
+            if (activeCommand is not null && string.Equals(activeSessionId, id, StringComparison.OrdinalIgnoreCase))
+                return Results.Conflict(new { error = "Stop the running operation before deleting this session." });
+            try
+            {
+                string? folder = FindSessionFolder(id);
+                if (folder is null || !Directory.Exists(folder)) return Results.NotFound(new { error = "Session not found." });
+                string sessionsRoot = Path.GetFullPath(SessionsRoot()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string fullFolder = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string? parent = Path.GetDirectoryName(fullFolder);
+                if (!string.Equals(parent, sessionsRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+                    || (File.GetAttributes(fullFolder) & FileAttributes.ReparsePoint) != 0)
+                    return Results.BadRequest(new { error = "Refusing to delete folder outside sessions root." });
+                Directory.Delete(fullFolder, recursive: true);
+                sessionFolders.TryRemove(id, out _);
+                QualityWeb.ClearCache();
+                AppLog.Write($"session-delete id={id} folder={fullFolder}");
+                return Results.Ok();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { AppLog.Write($"request event=session-delete-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
+        });
         app.MapGet("/api/operation",(HttpContext c)=>c.Request.Headers["X-Groove-Token"]!=token?Results.StatusCode(403):Results.Json(new{running=activeCommand!=null,command=activeCommand,jobId=activeJob,sessionId=activeSessionId,started=activeSince,activity=latestActivity}));
         app.MapPost("/api/operation/{id}/stop",(HttpContext c,string id)=>
         {
@@ -380,11 +414,50 @@ internal static class LocalWeb
             if(id!=activeJob)return Results.Conflict(new{error="Operation has changed. Refresh status."});
             try{if(activeProcess is {HasExited:false})activeProcess.Kill(true);AppLog.Write($"job={id} event=user-stop");return Results.Ok();}catch(InvalidOperationException){return Results.Ok();}
         });
+        app.MapPost("/api/upload-drop", async (HttpContext context) =>
+        {
+            var origin = context.Request.Headers.Origin.ToString();
+            if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
+            if (!context.Request.HasFormContentType) return Results.BadRequest(new { error = "Expected multipart form data." });
+            try
+            {
+                var form = await context.Request.ReadFormAsync();
+                if (form.Files.Count == 0) return Results.BadRequest(new { error = "No files were dropped." });
+                string dropsRoot = Path.Combine(rootFolder, "drops");
+                Directory.CreateDirectory(dropsRoot);
+                var ts = DateTime.UtcNow;
+                string dropDir;
+                while (true)
+                {
+                    dropDir = Path.Combine(dropsRoot, ts.ToString("yyyy-MM-ddTHH-mm-ss.fffZ"));
+                    if (!Directory.Exists(dropDir)) break;
+                    ts = ts.AddMilliseconds(1);
+                }
+                Directory.CreateDirectory(dropDir);
+                var invalid = Path.GetInvalidFileNameChars().ToHashSet();
+                int saved = 0;
+                foreach (var file in form.Files)
+                {
+                    string rawName = Path.GetFileName(file.FileName ?? "");
+                    if (!FileTraversal.IsAudioFile(rawName)) continue;
+                    string clean = new string(rawName.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim();
+                    if (string.IsNullOrWhiteSpace(clean)) continue;
+                    string dest = Path.Combine(dropDir, clean);
+                    if (File.Exists(dest)) dest = Path.Combine(dropDir, $"{Path.GetFileNameWithoutExtension(clean)}-{Guid.NewGuid().ToString("N")[..6]}{Path.GetExtension(clean)}");
+                    await using var outStream = new FileStream(dest, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await file.CopyToAsync(outStream);
+                    saved++;
+                }
+                if (saved == 0) { try { Directory.Delete(dropDir, true); } catch (IOException) { } return Results.BadRequest(new { error = "No supported audio files were found in the drop." }); }
+                return Results.Json(new { path = dropDir, files = saved });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { AppLog.Write($"request event=upload-drop-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
+        });
         app.MapPost("/api/run", async (HttpContext context, WebCommand request) =>
         {
             var origin = context.Request.Headers.Origin.ToString();
             if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
-            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,1), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
+            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,6), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
             if (request.Arguments is null || !arities.TryGetValue(request.Command ?? "", out var count) || request.Arguments.Length < count.min || request.Arguments.Length > count.max || request.Arguments.Any(x => x is null || x.Length > 4096)) return Results.BadRequest(new { error = "Invalid command or arguments." });
             if (!await gate.WaitAsync(0)) return Results.Conflict(new { error = "Another operation is running." });
             string jobId = context.Request.Headers["X-Groove-Job"].ToString();
@@ -419,14 +492,14 @@ internal static class LocalWeb
                     string? line;
                     while ((line = await process.StandardError.ReadLineAsync()) is not null)
                     {
-                        if(!line.StartsWith("GROOVE_RESULT:"))latestActivity=line;
+                        if(!line.StartsWith("GROOVE_RESULT:")&&!line.StartsWith("GROOVE_ATTEMPT:"))latestActivity=line;
                         all.AppendLine(line);
-                        if (messages.Count < 5000) messages.Enqueue(line);
+                        messages.Enqueue(line); // Keep the full job stream: dropping later events freezes long-running UIs.
                         AppLog.Progress(jobId, line);
                     }
                     return all.ToString();
                 });
-                using var deadline = request.Command is "search-batch" or "fetch-batch" or "fetch-hifi-batch" or "fetch-monochrome-batch" or "verify-batch" or "scan" ? new CancellationTokenSource() : new CancellationTokenSource(TimeSpan.FromMinutes(20));
+                using var deadline = request.Command is "search-batch" or "search-fetch-batch" or "fetch-batch" or "fetch-hifi-batch" or "fetch-monochrome-batch" or "verify-batch" or "scan" ? new CancellationTokenSource() : new CancellationTokenSource(TimeSpan.FromMinutes(20));
                 try { await process.WaitForExitAsync(deadline.Token); }
                 catch (OperationCanceledException) { AppLog.Write($"job={jobId} command={request.Command} event=timeout durationMs={operationWatch.ElapsedMilliseconds}"); process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); return Results.Json(new { exitCode = -1, output = "", error = "Operation timed out." }); }
                 var output = await stdout;

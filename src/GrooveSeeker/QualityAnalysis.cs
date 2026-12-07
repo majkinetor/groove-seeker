@@ -6,10 +6,10 @@ using System.Text.RegularExpressions;
 internal record AudioEvent(string Kind, double Start, double End, int Channel, string Detail);
 internal record QualityMetrics(string Path, string Hash, string AudioIdentity, int SampleRate, int Channels, long Bytes, double Duration,
     double? Lufs, double? TruePeakDb, double? LoudnessRange, double PeakDb, double RmsDb, double CrestDb,
-    double[] ChannelDc, double[] ChannelRmsDb, double StereoCorrelation, double[] Envelope, List<AudioEvent> Events, string SpectrumVerdict, string[] Notes) { public int Version {get;init;} public SpectralEvidence? Spectral {get;init;} }
+    double[] ChannelDc, double[] ChannelRmsDb, double StereoCorrelation, double[] Envelope, List<AudioEvent> Events, string SpectrumVerdict, string[] Notes) { public int Version {get;init;} public SpectralEvidence? Spectral {get;init;} public int? BitrateKbps {get;init;} }
 internal static class QualityAnalysis
 {
-    internal const int CurrentVersion = 5;
+    internal const int CurrentVersion = 6;
     internal static readonly AsyncLocal<CancellationToken> Cancellation = new();
     internal static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
     internal static async Task<string> Ffmpeg(params string[] args)
@@ -35,21 +35,26 @@ internal static class QualityAnalysis
     {
         Directory.CreateDirectory(folder);
         string hash = await FileIdentity.Sha256Async(path), cache = System.IO.Path.Combine(folder,"metrics.json");
-        if (File.Exists(cache)) { var old = JsonSerializer.Deserialize<QualityMetrics>(await File.ReadAllTextAsync(cache), Json); if (old?.Version == CurrentVersion && old.Hash == hash && File.Exists(System.IO.Path.Combine(folder,"preview.wav")) && File.Exists(System.IO.Path.Combine(folder,"alignment.f32")) && File.Exists(System.IO.Path.Combine(folder,"spectrum.png"))) return old; }
+        if (File.Exists(cache)) { var old = JsonSerializer.Deserialize<QualityMetrics>(await File.ReadAllTextAsync(cache), Json); bool hasPreview = File.Exists(System.IO.Path.Combine(folder,"preview.flac")) || File.Exists(System.IO.Path.Combine(folder,"preview.wav")); if (old?.Version == CurrentVersion && old.Hash == hash && hasPreview && File.Exists(System.IO.Path.Combine(folder,"alignment.f32")) && File.Exists(System.IO.Path.Combine(folder,"spectrum.png"))) return old; }
         using var tags = TagLib.File.Create(path);
         int rate = tags.Properties.AudioSampleRate, channels = tags.Properties.AudioChannels;
         if (rate <= 0 || channels is < 1 or > 8 || tags.Properties.Duration.TotalHours > 4) throw new InvalidDataException("Unsupported rate, channels, or duration (maximum four hours).");
         progress("Full decode, loudness and integrity: " + System.IO.Path.GetFileName(path));
         string pcm = System.IO.Path.Combine(folder,"native.f32");
-        string log = await Ffmpeg("-hide_banner","-nostdin","-y","-xerror","-i",path,"-map","0:a:0","-vn","-af","loudnorm=I=-23:TP=-1:LRA=11:print_format=json","-f","null","-");
+        string log = await Ffmpeg("-hide_banner","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-af","loudnorm=I=-23:TP=-1:LRA=11:print_format=json","-f","null","-");
         double? Metric(string name) { var m = Regex.Match(log,"\""+name+"\"\\s*:\\s*\"([^\"]+)\""); return double.TryParse(m.Groups[1].Value,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)&&double.IsFinite(n)?n:null; }
-        await Ffmpeg("-v","error","-nostdin","-y","-xerror","-i",path,"-map","0:a:0","-vn","-c:a","pcm_f32le","-f","f32le",pcm);
+        string pcmLog = await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-c:a","pcm_f32le","-f","f32le",pcm);
+        bool hadDecodeWarning = log.Contains("Invalid data", StringComparison.OrdinalIgnoreCase) || pcmLog.Contains("Invalid data", StringComparison.OrdinalIgnoreCase) || pcmLog.Contains("Error", StringComparison.OrdinalIgnoreCase);
         QualityMetrics result;
         try { result = InspectPcm(pcm,path,hash,rate,channels,Metric("input_i"),Metric("input_tp"),Metric("input_lra")); var spectral=QualitySpectrum.Analyze(pcm,rate,channels); result=result with{Spectral=spectral,SpectrumVerdict=spectral.Verdict}; }
         finally { if(File.Exists(pcm))File.Delete(pcm); }
         progress("Audio identity and listening preview: " + System.IO.Path.GetFileName(path));
-        result = result with { Version=CurrentVersion, AudioIdentity = await AudioIdentity.CalculateAsync(path), Notes=result.Notes.Concat(new[]{(await Ffmpeg("-version")).Split('\n')[0],$"Analysis algorithm: quality-v{CurrentVersion}; alignment: three-anchor normalized waveform correlation at 2 kHz."}).ToArray() };
-        await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-ac","2","-ar","48000","-c:a","pcm_s16le",System.IO.Path.Combine(folder,"preview.wav"));
+        int? bitrateKbps = null;
+        try { using var tf = TagLib.File.Create(path); if (tf.Properties.AudioBitrate > 0) bitrateKbps = tf.Properties.AudioBitrate; } catch { }
+        var extraNotes = new List<string>{(await Ffmpeg("-version")).Split('\n')[0],$"Analysis algorithm: quality-v{CurrentVersion}; alignment: three-anchor normalized waveform correlation at 2 kHz."};
+        if (hadDecodeWarning) extraNotes.Add("Decoder warning: minor corrupt frame or trailing garbage skipped during decode.");
+        result = result with { Version=CurrentVersion, BitrateKbps = bitrateKbps, AudioIdentity = await AudioIdentity.CalculateAsync(path), Notes=result.Notes.Concat(extraNotes).ToArray() };
+        await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-ac","2","-ar","48000","-c:a","flac","-compression_level","4",System.IO.Path.Combine(folder,"preview.flac"));
         await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-map","0:a:0","-vn","-ac","1","-ar","2000","-f","f32le",System.IO.Path.Combine(folder,"alignment.f32"));
         progress("Full-track spectrogram: " + System.IO.Path.GetFileName(path));
         await Ffmpeg("-v","error","-nostdin","-y","-i",path,"-lavfi","showspectrumpic=s=1200x480:mode=separate:legend=1:scale=log:fscale=lin:drange=100:limit=0:stop=24000","-frames:v","1",System.IO.Path.Combine(folder,"spectrum.png"));
@@ -61,7 +66,7 @@ internal static class QualityAnalysis
     {
         using var reader = new BinaryReader(File.OpenRead(pcm));
         long frames=reader.BaseStream.Length/(4*channels), index=0; int window=Math.Max(1,rate/50);
-        var sums=new double[channels]; var powers=new double[channels]; var prev=new double[channels]; var prev2=new double[channels]; var residual=new double[channels]; var fastResidual=new double[channels]; var localPower=new double[channels]; var lastImpulse=Enumerable.Repeat(-(long)rate,channels).ToArray(); int impulseCooldown=Math.Max(1,rate/10); var clipped=new int[channels];
+        var sums=new double[channels]; var powers=new double[channels]; var prev=new double[channels]; var prev2=new double[channels]; var residual=new double[channels]; var fastResidual=new double[channels]; var localPower=new double[channels]; var lastImpulse=Enumerable.Repeat(-(long)rate,channels).ToArray(); int impulseCooldown=Math.Max(1,rate/10); var clipped=new int[channels]; var lastClip=Enumerable.Repeat(-(long)rate,channels).ToArray(); int clipCooldown=Math.Max(1,rate/2);
         double peak=0,cross=0; var envelope=new List<double>();var events=new List<AudioEvent>();double quietStart=-1;double blockPower=0;int blockFrames=0;long clicks=0;var channelBlock=new double[channels];var channelQuiet=Enumerable.Repeat(-1.0,channels).ToArray();long clicksThisSecond=0;
         void Event(string kind,double start,double end,int c,string detail) { if(events.Count<2000) events.Add(new(kind,Math.Max(0,start),end,c,detail)); }
         var frame=new double[channels];
@@ -73,7 +78,7 @@ internal static class QualityAnalysis
                 double x=reader.ReadSingle(); if(!double.IsFinite(x))throw new InvalidDataException("Non-finite PCM sample");frame[c]=x;
                 sums[c]+=x;powers[c]+=x*x;peak=Math.Max(peak,Math.Abs(x));blockPower+=x*x/channels;channelBlock[c]+=x*x;
                 clipped[c]=Math.Abs(x)>=0.9999?clipped[c]+1:0;
-                if(clipped[c]==3)Event("clipping",(index-2)/(double)rate,index/(double)rate,c,"Three consecutive near-full-scale samples; inspect intentional distortion.");
+                if(clipped[c]==6 && index-lastClip[c]>=clipCooldown){lastClip[c]=index;Event("clipping",(index-5)/(double)rate,index/(double)rate,c,"Six consecutive near-full-scale samples (flat-top clipping); inspect intentional distortion.");}
                 double r=Math.Abs(x-2*prev[c]+prev2[c]);
                 double localRms=Math.Sqrt(localPower[c]);
                 if(index>rate && index-lastImpulse[c]>=impulseCooldown && r>0.035 && r>30*Math.Max(residual[c],0.0002) && r>18*Math.Max(fastResidual[c],0.0002) && (Math.Abs(x)>7*Math.Max(localRms,0.001) || r>1.2)) { clicks++;clicksThisSecond++;lastImpulse[c]=index; Event("impulse",index/(double)rate,index/(double)rate,c,"Isolated click/pop standing sharply above local background; inspect for vinyl pop or digital glitch."); }

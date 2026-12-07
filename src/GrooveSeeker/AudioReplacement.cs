@@ -4,7 +4,7 @@ internal static class AudioReplacement
 {
     private static readonly StringComparison PathComparison=OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
     private static readonly SemaphoreSlim Gate=new(1,1);
-    internal static async Task<ReplacementJournal> Apply(QualityMetrics original,QualityMetrics candidate,string folder,bool preserveMetadata,bool allowConflictingIds=false)
+    internal static async Task<ReplacementJournal> Apply(QualityMetrics original,QualityMetrics candidate,string folder,bool preserveMetadata,bool allowConflictingIds=false,string? backupDirectory=null)
     {
         await Gate.WaitAsync();
         try
@@ -14,7 +14,7 @@ internal static class AudioReplacement
             if(await FileIdentity.Sha256Async(source)!=original.Hash||await FileIdentity.Sha256Async(winner)!=candidate.Hash)throw new IOException("Audio changed since analysis. Analyze again before replacement.");
             string destination=Path.ChangeExtension(source,Path.GetExtension(winner));
             if(!destination.Equals(source,PathComparison)&&File.Exists(destination))throw new IOException("Replacement path already exists; nothing changed.");
-            string id=Guid.NewGuid().ToString("N"),backupDir=Path.Combine(Path.GetDirectoryName(source)!,".groove-backups");
+            string id=Guid.NewGuid().ToString("N"),backupDir=!string.IsNullOrWhiteSpace(backupDirectory)?backupDirectory:Path.Combine(Path.GetDirectoryName(source)!,".groove-backups");
             Directory.CreateDirectory(backupDir);
             string baseName=Path.GetFileNameWithoutExtension(source),ext=Path.GetExtension(source);
             string backup=Path.Combine(backupDir,baseName+ext);

@@ -100,6 +100,12 @@ if (args.Length == 3 && args[0] == "search-batch")
 
 if (args.Length == 4 && args[0] == "search-batch")
     return await BatchSearch.RunAsync(args[1], args[2], args[3]);
+if (args.Length is >= 5 and <= 7 && args[0] == "search-fetch-batch")
+{
+    bool noFingerprint = args.Skip(5).Any(a => a == "no-fingerprint");
+    int target = args.Skip(5).FirstOrDefault(a => a != "no-fingerprint") is { } tText && int.TryParse(tText, out int tVal) ? tVal : 3;
+    return await BatchSearch.RunAndFetchAsync(args[1], args[2], args[3], args[4], compareFingerprints: !noFingerprint, target: target);
+}
 
 if (args.Length == 2 && args[0] == "spectrum")
     return await SpectrumAnalysis.RunAsync(args[1]);
@@ -132,18 +138,28 @@ if (args.Length == 2 && args[0] == "search-file")
     }
 }
 
-if (args.Length != 2 || args[0] != "scan")
+if (args.Length is < 2 or > 3 || args[0] != "scan")
 {
     Console.Error.WriteLine("Invalid command or arguments. Run GrooveSeeker --help for available commands.");
     return 2;
 }
 string root = Path.GetFullPath(args[1]);
-if (!Directory.Exists(root)) { Console.Error.WriteLine($"Folder not found: {root}"); return 1; }
+if (!Directory.Exists(root) && !File.Exists(root)) { Console.Error.WriteLine($"Folder or file not found: {root}"); return 1; }
+HashSet<string>? allowedExtensions = null;
+if (args.Length == 3 && !string.IsNullOrWhiteSpace(args[2]))
+{
+    var parsed = args[2].Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries)
+        .Select(e => e.Trim().TrimStart('*'))
+        .Where(e => e.Length > 0)
+        .Select(e => e.StartsWith('.') ? e : "." + e)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    if (parsed.Count > 0) allowedExtensions = parsed;
+}
 var recordings = new List<object>();
 var errors = new List<object>();
 try
 {
-    foreach (string path in FileTraversal.AudioFiles(root, (path, message) => errors.Add(new { path, error = message })))
+    foreach (string path in FileTraversal.AudioFiles(root, (path, message) => errors.Add(new { path, error = message }), allowedExtensions))
     {
         try
         {

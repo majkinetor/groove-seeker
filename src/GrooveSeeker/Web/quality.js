@@ -1,4 +1,6 @@
-let qualityGeneration=0,qualityLoading=false,qualityDecoding=new Map();
+let qualityProgressLogOpen=false;
+function qualityCleanProgress(line){return line.replace(/\b\d{4}\s*-\s*/g,'').replace(/\s*-\s*candidate-\d+-[a-f0-9]{16,32}/gi,'')}
+let qualityGeneration=0,qualityLoading=false,qualityDecoding=new Map(),qualityAbort=null;
 let comparisonDialog=null,comparisonJob=null,qualityTimer=null,qualityAudio=null,qualitySources=[],qualityGains=[],qualityBuffers=[],qualityLoadedLanes=[],qualityStart=0,qualityPosition=0,qualityPlaying=false,qualitySelected=0,qualityUrls=[];
 let qualityStandby=new Set(),qualityLoopStart=null,qualityLoopEnd=null,qualityLoopEnabled=false,qualitySpectrumUrls=[];
 let qualityDetailsTab='matrix',qualityOpenEventKey=null,qualityZoom=1,qualityPan=0;
@@ -6,6 +8,7 @@ let qualityDetailsTab='matrix',qualityOpenEventKey=null,qualityZoom=1,qualityPan
 function qualityRequest(url,body){return authorizedFetch(url,{headers:{'X-Groove-Token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{method:'POST',body:JSON.stringify(body)}:{})}).then(responseJson)}
 function qualityFmtTime(sec){const s=Math.max(0,Number(sec)||0);return `${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,'0')}`}
 function qualityFmtShort(sec){const s=Math.max(0,Number(sec)||0);return `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`}
+function qualityCleanName(path){const base=(path||'').split(/[\\/]/).pop()||'';return base.replace(/^\d{4}\s*-\s*/,'').replace(/\s*-\s*candidate-\d+-[a-f0-9]{16,32}(?=\.[^.]+$|$)/i,'')}
 function qualityRefDuration(){return comparisonJob?.lanes?.[0]?.metrics?.duration||comparisonJob?.lanes?.find(l=>l.metrics)?.metrics?.duration||1}
 function qualityActiveIndices(){return (comparisonJob?.lanes||[]).map((_,i)=>i).filter(i=>!qualityStandby.has(i))}
 
@@ -28,7 +31,7 @@ function qualitySyncUrl(id){
 }
 
 function qualityClose(){
-  qualityGeneration++;qualityLoading=false;qualityDecoding.clear();clearTimeout(qualityTimer);qualityStop();
+  qualityGeneration++;qualityLoading=false;qualityAbort?.abort();qualityAbort=null;qualityDecoding.clear();clearTimeout(qualityTimer);qualityStop();
   qualityAudio?.close();qualityAudio=null;qualityBuffers=[];qualityLoadedLanes=[];
   for(const url of qualityUrls)URL.revokeObjectURL(url);
   qualityUrls=[];qualitySpectrumUrls=[];comparisonJob=null;qualityStandby.clear();
@@ -65,6 +68,7 @@ function qualityShell(trackTitle,outcome,extraButtons=[],progressMode=false){
   const top=el('div',null,'q-topbar');
   top.append(el('h2','Compare & listen'));
   if(trackTitle)top.append(el('span',trackTitle,'q-track-name'));
+  if(comparisonJob?.lanes?.length&&!progressMode)top.append(el('span',`${comparisonJob.lanes.filter(l=>!l.original).length} candidates${comparisonJob.lanes.some(l=>l.original)?' + original':''}`,'q-copy-count'));
   const o=el('span',outcome||'','q-outcome');o.id='qualityOutcome';if(outcome)o.title=outcome;top.append(o);
   const winSlot=el('span','','q-winner-slot');winSlot.id='qualityWinnerSlot';top.append(winSlot);
   for(const b of extraButtons)top.append(b);
@@ -101,6 +105,19 @@ async function openQuality(report){
     const bar=el('div',null,'q-prog-bar');bar.append(el('div','','q-prog-fill'));body.append(bar);
     comparisonDialog.append(body);
     comparisonJob=await qualityRequest('/api/comparisons',{sessionId:activeSession.id,original:report.referencePath||(!report.status?report.path:null),candidates});
+    let qRun=[...activeSession.runs].reverse().find(r=>r.step==='Quality');
+    if(!qRun){qRun={step:'Quality',time:Date.now(),value:{results:[]},log:'Full-track quality comparisons.'};activeSession.runs.push(qRun);}
+    if(!Array.isArray(qRun.value?.results))qRun.value={results:[]};
+    const existingEntry=qRun.value.results.find(x=>x.comparisonId===comparisonJob.id);
+    if(existingEntry){
+      existingEntry.qualityState=comparisonJob.state;existingEntry.qualityProgress=comparisonJob.progress;existingEntry.winner=comparisonJob.winner??null;
+    }else{
+      qRun.value.results.push({input:report,comparisonId:comparisonJob.id,qualityState:comparisonJob.state,qualityProgress:comparisonJob.progress,winner:comparisonJob.winner??null});
+    }
+    qRun.time=Date.now();
+    saveSession().catch(()=>{});
+    if(typeof drawRuns==='function')drawRuns();
+    if(current&&typeof render==='function')render(current);
     await qualityPoll(comparisonJob.id);
   }catch(e){
     if(comparisonDialog?.open){
@@ -123,7 +140,12 @@ async function qualityHistory(parent){
 async function qualityPoll(id){
   clearTimeout(qualityTimer);
   qualitySyncUrl(id);
-  if(!comparisonDialog?.open)qualityShell();
+  if(!comparisonDialog?.open){
+    qualityShell('','Loading…',[],true);
+    const body=el('div',null,'q-progress-body');
+    body.append(el('div','Loading comparison…','q-prog-head'));
+    comparisonDialog.append(body);
+  }
   comparisonJob=await qualityRequest('/api/comparisons/'+id);
   if(!comparisonDialog.open)return;
   if(['running','queued'].includes(comparisonJob.state)){
@@ -136,13 +158,16 @@ async function qualityPoll(id){
     head.append(el('span',comparisonJob.progress||'Analyzing…'),el('span',`${pct}%`,'small'));
     const bar=el('div',null,'q-prog-bar');const fill=el('div','','q-prog-fill');fill.style.width=`${pct}%`;bar.append(fill);
     body.append(head,bar);
-    if(comparisonJob.log?.length)body.append(el('pre',comparisonJob.log.slice(-6).join('\n'),'q-prog-log'));
+    if(comparisonJob.log?.length){const logs=el('details',null,'q-progress-log-details');logs.open=qualityProgressLogOpen;logs.append(el('summary','Activity log'),el('pre',comparisonJob.log.slice(-12).map(line=>qualityCleanProgress(line)).join('\n'),'q-prog-log'));logs.addEventListener('toggle',()=>{qualityProgressLogOpen=logs.open});body.append(logs);}
     const foot=el('div',null,'q-prog-foot');
     foot.append(button('Cancel',()=>qualityRequest(`/api/comparisons/${id}/cancel`,{}),'q-btn'));
     body.append(foot);
     comparisonDialog.append(body);
     qualityTimer=setTimeout(()=>qualityPoll(id).catch(e=>comparisonDialog.append(el('p',e.message))),1200);
-  }else await renderQuality(comparisonJob);
+  }else{
+    syncQualityWinnerToSession(comparisonJob.id,comparisonJob.winner??null);
+    await renderQuality(comparisonJob);
+  }
 }
 
 function qualityAttachLane(i,buffer,generation){
@@ -169,9 +194,11 @@ function qualityEnsureLane(i,generation){
   if(qualityBuffers[i])return Promise.resolve(qualityBuffers[i]);
   if(qualityDecoding.has(i))return qualityDecoding.get(i);
   const jobId=comparisonJob?.id;
+  if(!qualityAbort)qualityAbort=new AbortController();
+  const signal=qualityAbort.signal;
   const p=(async()=>{
     try{
-      const response=await authorizedFetch(`/api/comparisons/${jobId}/${i}/preview.wav`,{headers:{'X-Groove-Token':token}});
+      const response=await authorizedFetch(`/api/comparisons/${jobId}/${i}/preview.wav`,{headers:{'X-Groove-Token':token},signal});
       if(!response.ok)throw Error('Preview unavailable');
       const data=await response.arrayBuffer();
       if(generation!==qualityGeneration||!qualityAudio||comparisonJob?.id!==jobId)return null;
@@ -186,20 +213,28 @@ function qualityEnsureLane(i,generation){
   return p;
 }
 
-function qualityPreloadAll(generation){
-  const playable=qualityActiveIndices().filter(i=>comparisonJob?.lanes?.[i]?.metrics&&!qualityBuffers[i]);
+async function qualityPreloadAll(generation){
+  const all=qualityActiveIndices().filter(i=>comparisonJob?.lanes?.[i]?.metrics&&!qualityBuffers[i]);
+  if(!all.length)return;
+  if(all.includes(qualitySelected)){
+    try{
+      const first=await qualityEnsureLane(qualitySelected,generation);
+      if(first)qualityAttachLane(qualitySelected,first,generation);
+    }catch{}
+  }
+  const rest=all.filter(i=>i!==qualitySelected&&!qualityBuffers[i]);
   let idx=0;
   const worker=async()=>{
-    while(idx<playable.length){
+    while(idx<rest.length){
       if(generation!==qualityGeneration)return;
-      const i=playable[idx++];
+      const i=rest[idx++];
       try{
         const buf=await qualityEnsureLane(i,generation);
         if(buf)qualityAttachLane(i,buf,generation);
       }catch{}
     }
   };
-  for(let k=0;k<Math.min(4,playable.length);k++)worker();
+  for(let k=0;k<Math.min(1,rest.length);k++)worker();
 }
 
 function qualityMix(){
@@ -338,9 +373,14 @@ function qualityToggleStandby(i){
 }
 
 async function syncQualityWinnerToSession(comparisonId,winner,replaced){
-  let changed=false;
+  let changed=false,found=false;
   const updateList=list=>{
     for(const item of list||[])if(item?.comparisonId===comparisonId){
+      found=true;
+      if(comparisonJob?.id===comparisonId){
+        if(item.qualityState!==comparisonJob.state){item.qualityState=comparisonJob.state;changed=true}
+        if(item.qualityProgress!==comparisonJob.progress){item.qualityProgress=comparisonJob.progress;changed=true}
+      }
       if(winner!==undefined&&item.winner!==winner){item.winner=winner;changed=true}
       if(replaced!==undefined&&Boolean(item.replaced)!==Boolean(replaced)){item.replaced=Boolean(replaced);changed=true}
     }
@@ -349,6 +389,14 @@ async function syncQualityWinnerToSession(comparisonId,winner,replaced){
     for(const run of activeSession.runs)updateList(run.value?.results);
   }
   updateList(current?.results);
+  if(!found&&typeof activeSession!=='undefined'&&activeSession?.runs&&comparisonJob?.id===comparisonId&&comparisonJob.lanes?.[0]?.path){
+    let qRun=[...activeSession.runs].reverse().find(r=>r.step==='Quality');
+    if(!qRun){qRun={step:'Quality',time:Date.now(),value:{results:[]},log:'Full-track quality comparisons.'};activeSession.runs.push(qRun);}
+    if(!Array.isArray(qRun.value?.results))qRun.value={results:[]};
+    qRun.value.results.push({input:{path:comparisonJob.lanes[0].path,referencePath:comparisonJob.lanes[0].path},comparisonId,qualityState:comparisonJob.state,qualityProgress:comparisonJob.progress,winner:winner??comparisonJob.winner??null,replaced:Boolean(replaced)});
+    qRun.time=Date.now();
+    changed=true;
+  }
   if(changed){
     if(typeof saveSession==='function')await saveSession();
     if(typeof drawRuns==='function')drawRuns();
@@ -371,7 +419,7 @@ function qualityApplyWinnerClasses(){
     const tag=card.querySelector('.plot-tag');
     if(tag){
       const letter=String.fromCharCode(65+idx);
-      const shortName=lane.original?'Original':lane.path.split(/[\\/]/).pop();
+      const shortName=lane.original?'Original':qualityCleanName(lane.path);
       tag.textContent=`${isWin?'★ ':''}${letter} · ${shortName}`;
     }
   }
@@ -546,11 +594,19 @@ function qualityBuildTable(){
     if(isWinner)firstTd.append(el('span','★ Winner','table-winner-badge'));
     tr.append(firstTd);
     const ext=(lane.path.split('.').pop()||'').toUpperCase();
-    const isLossless=/^(FLAC|WAV|AIFF|ALAC|APE|WV)$/.test(ext);
-    const kbps=!isLossless&&m&&m.sizeBytes&&m.duration>1?Math.round((m.sizeBytes*8)/m.duration/1000):null;
+    let kbps=m?.bitrateKbps||(m&&m.bytes&&m.duration>1?Math.round((m.bytes*8)/m.duration/1000):null);
+    if(ext==='MP3'&&kbps&&kbps>320)kbps=320;
     const fmt=ext+(kbps?` ${kbps}`:'')+(m&&m.sampleRate&&m.sampleRate!==44100?` ${(m.sampleRate/1000).toFixed(1).replace(/\.0$/,'')}k`:'');
+    tr.append(el('td',fmt||'—'));
+    const specTd=el('td');
+    if(m){
+      const sp=qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate);
+      const tag=el('span',sp.text,'q-tag '+sp.cls);
+      tag.title=sp.tip;
+      specTd.append(tag);
+    }else specTd.textContent='—';
+    tr.append(specTd);
     for(const text of [
-      fmt||'—',
       m?m.duration.toFixed(2)+' s':'Failed',
       m?.lufs??'—',
       m?.truePeakDb??'—',
@@ -614,23 +670,63 @@ function qualityBuildVisuals(){
     const lane=comparisonJob.lanes[i],m=lane.metrics;
     const letter=String.fromCharCode(65+i);
     const isWinner=comparisonJob.winner===i;
-    const shortName=lane.original?'Original':lane.path.split(/[\\/]/).pop();
+    const shortName=lane.original?'Original':qualityCleanName(lane.path);
     const tagPrefix=isWinner?`★ ${letter}`:letter;
 
-    const makeSeek=(isSpec,innerEl)=>event=>{
+    const bindPlotPointer=(targetEl,isSpec,innerEl)=>{
       if(!m)return;
-      const rect=innerEl.getBoundingClientRect();
-      let fraction=(event.clientX-rect.left)/rect.width;
-      if(isSpec)fraction=(fraction-.085)/.87;
-      fraction=Math.max(0,Math.min(1,fraction));
-      const map=lane.alignment,trusted=map&&map.confidence>=.65&&map.residualMs<15;
-      const rate=trusted?map.rate:1,offset=(trusted?map.offsetSeconds:0)+lane.offsetMs/1000;
-      const refPos=Math.max(0,(fraction*m.duration-offset)/rate);
-      if(event.type==='contextmenu'){event.preventDefault();qualityMarkLoopAt(refPos);return}
-      qualitySelectLane(i,false);
-      const was=qualityPlaying;qualityStop();qualityPosition=refPos;
-      updateGraphPlayheads(qualityPosition);
-      if(was)qualityToggle();else qualityToggle();
+      const refPosFromEvent=event=>{
+        const rect=innerEl.getBoundingClientRect();
+        let fraction=(event.clientX-rect.left)/rect.width;
+        if(isSpec)fraction=(fraction-.085)/.87;
+        fraction=Math.max(0,Math.min(1,fraction));
+        const map=lane.alignment,trusted=map&&map.confidence>=.65&&map.residualMs<15;
+        const rate=trusted?map.rate:1,offset=(trusted?map.offsetSeconds:0)+lane.offsetMs/1000;
+        return Math.max(0,Math.min(qualityRefDuration(),(fraction*m.duration-offset)/rate));
+      };
+      let down=false,dragging=false,startX=0,startPos=0;
+      targetEl.addEventListener('pointerdown',event=>{
+        if(event.button!==0)return;
+        event.preventDefault();
+        down=true;dragging=false;startX=event.clientX;startPos=refPosFromEvent(event);
+        try{targetEl.setPointerCapture(event.pointerId)}catch{}
+      });
+      targetEl.addEventListener('pointermove',event=>{
+        if(!down)return;
+        if(!dragging&&Math.abs(event.clientX-startX)<5)return;
+        dragging=true;
+        const curPos=refPosFromEvent(event);
+        qualityLoopStart=Math.min(startPos,curPos);
+        qualityLoopEnd=Math.max(startPos,curPos);
+        qualityLoopEnabled=true;
+        updateGraphPlayheads(qualityPlaying&&qualityAudio?Math.max(0,qualityPosition+qualityAudio.currentTime-qualityStart):qualityPosition);
+      });
+      const finish=event=>{
+        if(!down)return;
+        down=false;
+        try{if(targetEl.hasPointerCapture(event.pointerId))targetEl.releasePointerCapture(event.pointerId)}catch{}
+        if(dragging){
+          dragging=false;
+          const endPos=refPosFromEvent(event);
+          const a=Math.min(startPos,endPos),b=Math.max(startPos,endPos);
+          if(b-a>=0.15){
+            qualityLoopStart=a;qualityLoopEnd=b;qualityLoopEnabled=true;
+            qualitySelectLane(i,false);
+            qualityStop();qualityPosition=a;
+            updateGraphPlayheads(qualityPosition);
+            qualityToggle();
+            return;
+          }
+          qualityLoopStart=null;qualityLoopEnd=null;qualityLoopEnabled=false;
+        }
+        qualitySelectLane(i,false);
+        qualityStop();qualityPosition=startPos;
+        updateGraphPlayheads(qualityPosition);
+        qualityToggle();
+      };
+      targetEl.addEventListener('pointerup',finish);
+      targetEl.addEventListener('pointercancel',()=>{down=false;dragging=false});
+      targetEl.addEventListener('contextmenu',event=>{event.preventDefault();qualityMarkLoopAt(refPosFromEvent(event))});
     };
 
     // Left column: Waveform
@@ -649,8 +745,7 @@ function qualityBuildVisuals(){
         let v=0;for(let j=start;j<Math.min(end,m.envelope.length);j++)v=Math.max(v,m.envelope[j]);
         ctx.beginPath();ctx.moveTo(x+0.5,40-v*36);ctx.lineTo(x+0.5,40+v*36);ctx.stroke();
       }
-      const seekWave=makeSeek(false,waveInner);
-      canvas.onclick=seekWave;canvas.oncontextmenu=seekWave;
+      bindPlotPointer(canvas,false,waveInner);
       waveInner.append(canvas);
     }else waveInner.append(el('p',lane.error||'Analysis unavailable','small plot-empty'));
     const wLoop=el('span','','plot-loop-band');wLoop.hidden=true;
@@ -667,25 +762,42 @@ function qualityBuildVisuals(){
     specCard.append(el('span',`${tagPrefix} · ${shortName}`,'plot-tag'));
     const specInner=el('div',null,'plot-inner');
     if(m){
-      const img=el('img');img.alt='Full-track per-channel spectrogram, 0–24 kHz, 0 to -100 dBFS';img.className='quality-spectrum';
+      const img=el('img');img.alt='Full-track per-channel spectrogram, 0–24 kHz, 0 to -100 dBFS';img.className='quality-spectrum';img.draggable=false;
       if(qualitySpectrumUrls[i]){
         img.src=qualitySpectrumUrls[i];
       }else{
         const jobId=comparisonJob.id;
-        authorizedFetch(`/api/comparisons/${jobId}/${i}/spectrum.png`,{headers:{'X-Groove-Token':token}})
+        if(!qualityAbort)qualityAbort=new AbortController();
+        authorizedFetch(`/api/comparisons/${jobId}/${i}/spectrum.png`,{headers:{'X-Groove-Token':token},signal:qualityAbort.signal})
           .then(r=>r.blob()).then(b=>{
             if(!comparisonJob||comparisonJob.id!==jobId)return;
             const url=URL.createObjectURL(b);qualityUrls.push(url);qualitySpectrumUrls[i]=url;img.src=url;
           }).catch(()=>{});
       }
-      const seekSpec=makeSeek(true,specInner);
-      img.onclick=seekSpec;img.oncontextmenu=seekSpec;
+      bindPlotPointer(img,true,specInner);
       specInner.append(img);
     }else specInner.append(el('p',lane.error||'Spectrum unavailable','small plot-empty'));
     const sLoop=el('span','','plot-loop-band');sLoop.hidden=true;
     const sHead=el('span','','plot-playhead');
     specInner.append(sLoop,sHead);
     specCard.append(specInner);
+    const maxKhz=Math.min(24,Math.round((m?.sampleRate||48000)/2000));
+    const axis=el('div',null,'spec-axis');
+    axis.append(el('span',`${maxKhz}k`),el('span','16k'),el('span','0k'),el('span','16k'),el('span','0k'));
+    const freqBadge=el('span','','spec-freq-badge');freqBadge.hidden=true;
+    specCard.append(axis,freqBadge);
+    specCard.addEventListener('mousemove',e=>{
+      if(!m)return;
+      const r=specInner.getBoundingClientRect();
+      const yFrac=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height));
+      const chFrac=yFrac<0.5?(1-yFrac/0.5):(1-(yFrac-0.5)/0.5);
+      const khz=(chFrac*24).toFixed(1);
+      let xFrac=(e.clientX-r.left)/r.width;
+      xFrac=Math.max(0,Math.min(1,(xFrac-.085)/.87));
+      freqBadge.textContent=`${khz} kHz · ${qualityFmtShort(xFrac*m.duration)}`;
+      freqBadge.hidden=false;
+    });
+    specCard.addEventListener('mouseleave',()=>{freqBadge.hidden=true});
     specCard.addEventListener('wheel',qualityHandlePlotWheel,{passive:false});
     specCard.onmouseenter=()=>{if(m&&$('qualityHoverSwitch')?.checked&&qualityPlaying&&!qualityLoading&&qualitySelected!==i)qualitySelectLane(i,false)};
     specCol.append(specCard);
@@ -693,13 +805,35 @@ function qualityBuildVisuals(){
   qualityApplyZoom();
 }
 
-function qualityShortSpectrum(verdict){
-  if(!verdict)return{text:'—',cls:'muted'};
-  const khz=/(\d+(?:\.\d+)?)\s*kHz/i.exec(verdict);
-  if(/cutoff|lowpass|roll-?off|lossy/i.test(verdict)&&!/no persistent/i.test(verdict))return{text:khz?`Cutoff ~${khz[1]} kHz`:'Cutoff warning',cls:'warn'};
-  if(/extend|full[- ]?band|above/i.test(verdict))return{text:khz?`Extended ${khz[1]} kHz`:'Extended band',cls:'good'};
-  if(/inconclusive/i.test(verdict))return{text:'Inconclusive',cls:'muted'};
-  return{text:verdict.length>22?verdict.slice(0,20)+'…':verdict,cls:'muted'};
+function qualityShortSpectrum(verdict,spectral,sampleRate){
+  const bands=spectral?.bandDensityDb;
+  const bandTip=Array.isArray(bands)&&bands.length>14
+    ?'High-band dB: '+[14,16,18,20,21].filter(k=>k<bands.length).map(k=>`${k}k=${bands[k]} dB`).join(' · ')
+    :'';
+  const baseTip=[verdict||'',bandTip].filter(Boolean).join('\n');
+  if(verdict&&/cutoff|lowpass|roll-?off|lossy|bandwidth limitation/i.test(verdict)&&!/no persistent/i.test(verdict)){
+    const hz=/(\d{4,5})\s*Hz/i.exec(verdict);
+    const khz=/(\d+(?:\.\d+)?)\s*kHz/i.exec(verdict);
+    const label=khz?`Cutoff ~${khz[1]} kHz`:hz?`Cutoff ~${(Number(hz[1])/1000).toFixed(1).replace(/\.0$/,'')} kHz`:'Cutoff warning';
+    return{text:label,cls:'warn',tip:baseTip};
+  }
+  if(Array.isArray(bands)&&bands.length>14){
+    for(let k=14;k<Math.min(22,bands.length);k++){
+      const drop=bands[k-1]-bands[k];
+      if(bands[k-1]>-45&&drop>=14)return{text:`Cutoff ~${k} kHz`,cls:k<=19?'warn':'muted',tip:baseTip};
+    }
+    let top=0;
+    for(let k=bands.length-1;k>=1;k--)if(bands[k]>-55){top=k;break}
+    if(top>0){
+      const nyq=Math.round((sampleRate||44100)/2000);
+      if(top>=Math.min(20,nyq-1))return{text:`${top}+ kHz`,cls:'good',tip:baseTip};
+      return{text:`~${top} kHz`,cls:top<=16?'warn':'muted',tip:baseTip};
+    }
+  }
+  if(!verdict)return{text:'—',cls:'muted',tip:''};
+  if(/extend|full[- ]?band|above/i.test(verdict))return{text:'Full band',cls:'good',tip:baseTip};
+  if(/inconclusive/i.test(verdict))return{text:'Inconclusive',cls:'muted',tip:baseTip};
+  return{text:verdict.length>22?verdict.slice(0,20)+'…':verdict,cls:'muted',tip:baseTip};
 }
 
 function qualityShortHum(obs){
@@ -795,9 +929,9 @@ function qualityBuildDetails(){
     });
     addRow('Spectrum','High-frequency cutoff heuristic (hover for full note)',(td,lane)=>{
       const m=lane.metrics;if(!m){td.textContent='—';return}
-      const s=qualityShortSpectrum(m.spectrumVerdict);
+      const s=qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate);
       const tag=el('span',s.text,'q-tag '+s.cls);
-      tag.title=m.spectrumVerdict+(m.spectral?` (${m.spectral.sampledWindows} native-rate windows)`:'');
+      tag.title=s.tip;
       td.append(tag);
     });
     addRow('50/60 Hz hum','Narrow-band hum observation across sampled windows',(td,lane)=>{
@@ -885,7 +1019,14 @@ function qualityBuildDetails(){
   if(qualityDetailsTab==='matrix'&&qualityOpenEventKey){
     const [idxStr,kind]=qualityOpenEventKey.split(':');
     const laneIdx=Number(idxStr),lane=comparisonJob.lanes[laneIdx],m=lane?.metrics;
-    const list=(m?.events||[]).filter(e=>e.kind===kind);
+    const rawList=(m?.events||[]).filter(e=>e.kind===kind);
+    const seen=new Set(),list=[];
+    for(const ev of rawList){
+      const bucket=`${ev.channel}:${Math.round(ev.start*2)}`;
+      if(kind==='clipping'&&seen.has(bucket))continue;
+      seen.add(bucket);
+      list.push(ev);
+    }
     if(list.length){
       const drawer=el('div',null,'q-events-drawer');
       const dh=el('div',null,'q-drawer-head');
@@ -985,6 +1126,7 @@ async function renderQuality(job){
   const radialWrap=el('div',null,'radial-wrap');
   const radialStage=el('div',null,'radial-stage');
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.addEventListener('wheel',event=>{if(!event.deltaY||qualityLoading)return;event.preventDefault();event.stopPropagation();const was=qualityPlaying;qualityStop();qualityPosition=Math.max(0,Math.min(qualityRefDuration(),qualityPosition-Math.sign(event.deltaY)*(event.shiftKey?.5:5)));updateGraphPlayheads(qualityPosition);if(was)qualityToggle();},{passive:false});svg.setAttribute('aria-label','Candidate switcher; mouse wheel seeks 5 seconds, Shift seeks half a second');
   svg.id='qualityRadialSvg';svg.setAttribute('class','radial-svg');svg.setAttribute('viewBox','-64 -64 128 128');
   svg.setAttribute('aria-label','Circular candidate switcher');
 
@@ -1093,7 +1235,7 @@ async function renderQuality(job){
 
   const tableScroll=el('div',null,'table-scroll');
   const table=el('table',null,'q-table'),thead=el('thead'),head=el('tr');
-  for(const label of ['Copy','Format','Duration','LUFS','True peak','LRA','RMS / crest','Match / timing'])head.append(el('th',label));
+  for(const label of ['Copy','Format','Spectrum','Duration','LUFS','True peak','LRA','RMS / crest','Match / timing'])head.append(el('th',label));
   thead.append(head);
   const tbody=el('tbody');tbody.id='qualityTableBody';
   table.append(thead,tbody);
@@ -1131,6 +1273,11 @@ async function renderQuality(job){
 
   qualityUpdateWinnerUi();
   qualityRebuildInteractive();
+  try{
+    if(!qualityAudio)qualityAudio=new AudioContext();
+    if(!qualityBuffers.length)qualityBuffers=new Array(comparisonJob.lanes.length).fill(null);
+    qualityPreloadAll(qualityGeneration);
+  }catch{}
 }
 
 const bgQualityQueued=new Map();
@@ -1139,7 +1286,7 @@ async function queueTrackQualityBackground(trackIndex,partialList){
   if(!activeSession||!(activeSession.options?.verify||activeSession.options?.spectrum))return;
   const view=typeof sessionTrackView==='function'?sessionTrackView(partialList?{results:partialList}:current):null;
   const track=view?.results?.[trackIndex];
-  if(!track||!track.downloads?.length)return;
+  if(!track||track.replaced||track.winner!=null||!track.downloads?.length)return;
   const reference=track.recording?.path||track.downloads[0]?.referencePath||null;
   const paths=[...new Set(track.downloads.map(d=>d.path).filter(Boolean))].slice(0,20);
   if(!paths.length)return;
@@ -1152,11 +1299,21 @@ async function queueTrackQualityBackground(trackIndex,partialList){
     let qRun=[...activeSession.runs].reverse().find(r=>r.step==='Quality');
     if(!qRun){qRun={step:'Quality',time:Date.now(),value:{results:[]},log:'Full-track quality comparisons queued on server.'};activeSession.runs.push(qRun);}
     if(!Array.isArray(qRun.value?.results))qRun.value={results:[]};
-    qRun.value.results.push({input:track.downloads[0],comparisonId:job.id,qualityState:'queued',qualityProgress:'Queued',reason:'Quality analysis queued in background.'});
+    qRun.value.results.push({input:track.downloads[0],comparisonId:job.id,qualityState:job.state||'queued',qualityProgress:job.progress||'Queued',copies:paths.length,reason:'Quality analysis queued in background.'});
     qRun.time=Date.now();
     await saveSession();
     if(current){render(current);monitorQuality(current);}
   }catch{bgQualityQueued.delete(sig);}
+}
+
+async function queueMissingSessionQuality(){
+  if(!activeSession||!(activeSession.options?.verify||activeSession.options?.spectrum))return;
+  const view=typeof sessionTrackView==='function'?sessionTrackView(current||activeSession.runs.at(-1)?.value):null;
+  const tracks=view?.results||[];
+  for(let i=0;i<tracks.length;i++){
+    const t=tracks[i];
+    if(t.downloads?.length&&!t.comparisonId&&!t.replaced)await queueTrackQualityBackground(i);
+  }
 }
 
 async function queueQuality(downloaded){
@@ -1175,7 +1332,7 @@ async function queueQuality(downloaded){
     if(existingId&&existingId!=='pending'){continue;}
     const job=await qualityRequest('/api/comparisons',{sessionId:activeSession.id,original:items[0].referencePath||null,candidates:paths,automatic:activeSession.options.automaticReplace||false,preserveMetadata:typeof appPreferences!=='undefined'?appPreferences.preserveMetadataByDefault:true});
     bgQualityQueued.set(sig,job.id);
-    queued.push({input:items[0],comparisonId:job.id,qualityState:'queued',qualityProgress:'Queued',reason:'Quality analysis queued; continues on the server.'});
+    queued.push({input:items[0],comparisonId:job.id,qualityState:job.state||'queued',qualityProgress:job.progress||'Queued',reason:'Quality analysis queued; continues on the server.'});
   }
   if(queued.length){
     let qRun=[...activeSession.runs].reverse().find(r=>r.step==='Quality');
@@ -1196,32 +1353,31 @@ async function recoverQualityDownloads(){
   }catch(e){$('resultSubtitle').textContent=e.message}
 }
 
-let qualityStatusTimer=null;
+let qualityStatusTimer=null,qualityStatusBusy=false;
 async function monitorQuality(value){
-  clearTimeout(qualityStatusTimer);
-  const byId=new Map();
-  const collect=list=>{for(const x of list||[])if(x?.comparisonId){if(!byId.has(x.comparisonId))byId.set(x.comparisonId,[]);byId.get(x.comparisonId).push(x)}};
-  collect(value?.results);
-  if(typeof activeSession!=='undefined'&&activeSession?.runs)for(const run of activeSession.runs)collect(run.value?.results);
-  if(!byId.size)return;
-  const session=activeSession?.id;
-  let pending=false,changed=false;
-  for(const [id,entries] of byId){
-    try{
-      const state=await qualityRequest(`/api/comparisons/${id}/status`);
-      if(current!==value||activeSession?.id!==session)return;
-      const w=state.winner??null,rep=Boolean(state.replaced);
-      for(const entry of entries){
-        changed=changed||entry.qualityState!==state.state||entry.winner!==w||Boolean(entry.replaced)!==rep;
-        entry.qualityState=state.state;entry.qualityProgress=state.progress;entry.winner=w;entry.replaced=rep;
-      }
-      pending=pending||['running','queued'].includes(state.state);
-    }catch{}
+ clearTimeout(qualityStatusTimer);
+ if(qualityStatusBusy)return;
+ const session=activeSession;if(!session)return;
+ qualityStatusBusy=true;let pending=false,changed=false;
+ try{
+  const states=await qualityRequest('/api/comparisons?sessionId='+session.id+'&summary=true');
+  if(activeSession!==session)return;
+  const byId=new Map(states.map(s=>[s.id,s]));
+  session.comparisonCounts??={};
+  // Live server state is separate from historical run snapshots.
+  const liveStates=Object.fromEntries(states.map(s=>[s.id,s]));
+  changed=JSON.stringify(session.comparisonStates)!==JSON.stringify(liveStates);
+  session.comparisonStates=liveStates;
+  for(const run of session.runs||[])for(const entry of run.value?.results||[]){
+   const state=byId.get(entry.comparisonId);if(!state)continue;
+   pending=pending||['queued','running'].includes(state.state);
+   changed=changed||entry.qualityState!==state.state||entry.qualityProgress!==state.progress||entry.winner!==(state.winner??null)||entry.copies!==state.candidateCount;
+   entry.qualityState=state.state;entry.qualityProgress=state.progress;entry.winner=state.winner??null;entry.copies=state.candidateCount;
+   session.comparisonCounts[entry.comparisonId]=state.candidateCount;
   }
-  if(current!==value)return;
-  if(changed){if(typeof drawRuns==='function')drawRuns();render(value);}
-  if(changed&&!pending)await saveSession();
-  if(pending)qualityStatusTimer=setTimeout(()=>monitorQuality(value),2000);
+  if(changed){drawRuns();if(current)render(current);if(!pending)await saveSession();}
+ }catch(e){reportClientError('Quality status refresh: '+e.message);pending=true;}
+ finally{qualityStatusBusy=false;if(activeSession)qualityStatusTimer=setTimeout(()=>monitorQuality(current),1000);}
 }
 
 function updateGraphPlayheads(position){

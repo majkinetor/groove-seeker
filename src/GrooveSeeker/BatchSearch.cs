@@ -1,8 +1,150 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 
 internal record InputRecording(string? Path, string? Artist, string? Title, double? DurationSeconds, string? Album, int? Year, string[] Isrcs, string? MusicBrainzRecordingId, string? SourceUrl = null, string? OriginalTitle = null, bool NeedsReview = false, JsonElement? SourceMetadata = null);
 internal static class BatchSearch
 {
+    public static async Task<int> RunAndFetchAsync(string path, string limitText, string checkpointPath, string outputDirectory, bool compareFingerprints = true, int target = 3)
+    {
+        try
+        {
+            if (!int.TryParse(limitText, out int limit) || limit < 1) throw new ArgumentException("Limit must be a positive integer.");
+            if (target < 1 || target > 20) throw new ArgumentException("Distinct candidate target must be between 1 and 20.");
+            var output = Path.GetFullPath(outputDirectory);
+            if (!Directory.Exists(output)) throw new DirectoryNotFoundException("Output directory must already exist.");
+            var input = await File.ReadAllTextAsync(path);
+            var recordings = Parse(input);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input)));
+            var searchResults = new List<object>();
+            bool checkpointOwned = false;
+            if (File.Exists(checkpointPath))
+            {
+                using var checkpoint = JsonDocument.Parse(await File.ReadAllTextAsync(checkpointPath));
+                var root = checkpoint.RootElement;
+                if (!root.TryGetProperty("schema", out var schema) || schema.GetInt32() != 1 || !root.TryGetProperty("inputHash", out var existingHash) || existingHash.GetString() != hash) throw new InvalidDataException("Checkpoint does not match this input; use a different checkpoint path.");
+                searchResults.AddRange(root.GetProperty("results").EnumerateArray().Select(x => (object)x.Clone()));
+                if (searchResults.Count > recordings.Count) throw new InvalidDataException("Checkpoint has more results than the input.");
+                checkpointOwned = true;
+            }
+            var report = new List<object>();
+            var acquisition = new List<object>();
+            var reportSync = new object();
+            var stderrSync = new object();
+            using var saveAcqLock = new SemaphoreSlim(1, 1);
+            using var saveCpLock = new SemaphoreSlim(1, 1);
+            using var trackWorkers = new SemaphoreSlim(4, 4);
+            using var globalSlots = new SemaphoreSlim(4, 4);
+            var peerLocks = new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
+            var reportPath = Path.Combine(output, $"acquisition-{Guid.NewGuid():N}.json");
+            var camel = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            void LogErr(string line) { lock (stderrSync) Console.Error.WriteLine(line); }
+            void AddReport(object entry)
+            {
+                lock (reportSync) report.Add(entry);
+                lock (stderrSync) Console.Error.WriteLine("GROOVE_RESULT:" + JsonSerializer.Serialize(entry, camel));
+            }
+            void AddAcquisition(object entry)
+            {
+                lock (reportSync) acquisition.Add(entry);
+                lock (stderrSync) Console.Error.WriteLine("GROOVE_ATTEMPT:" + JsonSerializer.Serialize(entry, camel));
+            }
+            async Task SaveAcqAsync()
+            {
+                await saveAcqLock.WaitAsync();
+                try
+                {
+                    object[] reportSnap, acqSnap;
+                    lock (reportSync) { reportSnap = report.ToArray(); acqSnap = acquisition.ToArray(); }
+                    var temporary = reportPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new { results = reportSnap, acquisition = acqSnap, distinctTarget = target, identityMode = "exact-decoded-audio", reportPath }, new JsonSerializerOptions { WriteIndented = true }));
+                    File.Move(temporary, reportPath, overwrite: true);
+                }
+                finally { saveAcqLock.Release(); }
+            }
+            var pending = recordings.Skip(searchResults.Count).Take(Math.Max(0, limit - searchResults.Count)).ToArray();
+            var client = await SoulseekSearch.ConnectAsync();
+            var downloadTasks = new List<Task>();
+            var dlTasksSync = new object();
+            void EnqueueDownload(object searchItem, int trackNumber)
+            {
+                using var raw = JsonSerializer.SerializeToDocument(searchItem, camel);
+                var fields=raw.RootElement.EnumerateObject().ToDictionary(p=>p.Name,p=>(object)p.Value.Clone());
+                if(raw.RootElement.TryGetProperty("recording",out var rec)&&rec.TryGetProperty("sourceMetadata",out var meta)&&meta.ValueKind==JsonValueKind.Object)
+                {
+                    foreach(string key in new[]{"existingPaths","existingPeers"})if(meta.TryGetProperty(key,out var v))fields[key]=v.Clone();
+                    if(meta.TryGetProperty("trackNumber",out var number)&&number.TryGetInt32(out int originalNumber)&&originalNumber>0)trackNumber=originalNumber;
+                }
+                var doc=JsonSerializer.SerializeToDocument(fields,camel);
+                var task = Task.Run(async () =>
+                {
+                    await trackWorkers.WaitAsync();
+                    try
+                    {
+                        await BatchDownload.DownloadTrackAsync(client, doc.RootElement, trackNumber, output, compareFingerprints, target, globalSlots, peerLocks, AddReport, AddAcquisition, SaveAcqAsync, LogErr);
+                    }
+                    finally { trackWorkers.Release(); doc.Dispose(); }
+                });
+                lock (dlTasksSync) downloadTasks.Add(task);
+            }
+            try
+            {
+                for (int i = 0; i < searchResults.Count; i++) EnqueueDownload(searchResults[i], i + 1);
+                int firstIndex = searchResults.Count;
+                var completed = new object?[pending.Length];
+                await Parallel.ForEachAsync(Enumerable.Range(0, pending.Length), new ParallelOptions { MaxDegreeOfParallelism = 2 }, async (index, cancellation) =>
+                {
+                    var recording = pending[index];
+                    object item;
+                    object? preview = null;
+                    int trackNumber = firstIndex + index + 1;
+                    if (string.IsNullOrWhiteSpace(recording.Artist) || string.IsNullOrWhiteSpace(recording.Title))
+                        item = new { recording, status = "skipped", reason = "Soulseek search requires artist and title; ISRC-only lookup is not supported by this source.", candidates = Array.Empty<SearchCandidate>() };
+                    else
+                    {
+                        string query = $"{recording.Artist} {recording.Title}";
+                        LogErr($"Searching {trackNumber}: {query}");
+                        try
+                        {
+                            var reference = new RecordingReference(recording.Artist, recording.Title, recording.DurationSeconds ?? 0);
+                            var candidates = await SoulseekSearch.SearchAsync(client, query, reference);
+                            item = new { recording, status = "searched", reason = (string?)null, candidates };
+                            preview = new { recording, status = "searched", reason = (string?)null, candidates = candidates.Take(100).ToArray(), totalCandidates = candidates.Length, previewOnly = candidates.Length > 100 };
+                        }
+                        catch (Exception e) when (e is Soulseek.SoulseekClientException or TimeoutException or InvalidOperationException or SynchronizationLockException)
+                        { item = new { recording, status = "failed", reason = e.Message, candidates = Array.Empty<SearchCandidate>() }; }
+                    }
+                    await saveCpLock.WaitAsync(cancellation);
+                    try
+                    {
+                        completed[index] = item;
+                        LogErr("GROOVE_RESULT:" + JsonSerializer.Serialize(new { index = firstIndex + index, item = preview ?? item }, camel));
+                        while (searchResults.Count - firstIndex < completed.Length && completed[searchResults.Count - firstIndex] is { } next) searchResults.Add(next);
+                        await SaveCheckpoint(checkpointPath, hash, searchResults, checkpointOwned);
+                        checkpointOwned = true;
+                    }
+                    finally { saveCpLock.Release(); }
+                    EnqueueDownload(item, trackNumber);
+                });
+                Task[] allDownloads;
+                lock (dlTasksSync) allDownloads = downloadTasks.ToArray();
+                await Task.WhenAll(allDownloads);
+                await SaveAcqAsync();
+            }
+            finally
+            {
+                try { client.Dispose(); }
+                catch (SynchronizationLockException e) { LogErr($"Soulseek shutdown warning: {e.Message}"); }
+            }
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                search = new { inputCount = recordings.Count, processed = searchResults.Count, results = searchResults },
+                download = new { results = report, acquisition, distinctTarget = target, identityMode = "exact-decoded-audio", reportPath }
+            }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+            return 0;
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or JsonException or InvalidOperationException or FormatException or Soulseek.SoulseekClientException)
+        { Console.Error.WriteLine($"Search & download failed: {e.Message}"); return 1; }
+    }
     public static async Task<int> RunAsync(string path, string limitText, string? checkpointPath = null)
     {
         try

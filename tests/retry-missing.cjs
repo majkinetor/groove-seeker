@@ -1,0 +1,7 @@
+const assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm');
+const src=fs.readFileSync('src/GrooveSeeker/Web/pipeline.js','utf8');
+const tracks=[{winner:0},{winner:2},{replaced:true},{downloads:[{path:'existing.flac'}]},{recording:{path:'missing.mp3'},_resultIndex:9}].map(t=>({recording:{format:'MP3'},downloads:[],...t}));
+let staged, mapping;
+const ctx={pipelineBusy:false,activeSession:{runs:[{value:{}}],downloadPath:'downloads'},sessionTrackView:()=>({results:tracks}),choices:()=>({download:true}),$:()=>({}),saveSession:async()=>{},drawRuns:()=>{},stage:async x=>{staged=x;return 'file'},newId:()=> 'id',executeStep:async(c,a,l,m)=>{mapping=m;return{value:{search:{},download:{}},log:''}},show:()=>{},reportClientError:e=>{throw Error(e)}};
+vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('function sessionMissingTracks()'),src.indexOf('function drawRuns()'))+'\n'+src.slice(src.indexOf('function unresolvedTracks('),src.indexOf('async function runUnresolved(')),ctx);
+(async()=>{assert.equal(ctx.sessionMissingTracks().length,1);await ctx.retryMissingTracks();assert.equal(staged.recordings.length,1);assert.equal(staged.recordings[0].path,'missing.mp3');assert.equal(staged.recordings[0].trackNumber,10);assert.deepEqual(Array.from(mapping),[9]);console.log('Retry missing excludes winner A, other winners, replacements and existing downloads; progress targets original row 10.');})().catch(e=>{console.error(e);process.exitCode=1});

@@ -24,7 +24,7 @@ internal static class QualityChecks
             Check(Math.Abs(first.Duration-3)<.01&&first.Lufs is not null,"Full-file loudness / duration absent");
             Check(Math.Abs((second.Lufs!.Value-first.Lufs!.Value)+6.02)<.3,"Loudness delta wrong for half gain");
             string defects=Path.Combine(root,"defects.f32");
-            using(var writer=new BinaryWriter(File.Create(defects)))for(int i=0;i<44100*3;i++){float v=(float)(.1*Math.Sin(i*.1));writer.Write(i is >= 50000 and <=50004?1f:v);writer.Write(i is >=60000 and <70000?0f:v);}
+            using(var writer=new BinaryWriter(File.Create(defects)))for(int i=0;i<44100*3;i++){float v=(float)(.1*Math.Sin(i*.1));writer.Write(i is >= 50000 and <=50005?1f:v);writer.Write(i is >=60000 and <70000?0f:v);}
             var damaged=QualityAnalysis.InspectPcm(defects,defects,"fixture",44100,2,null,null,null);
             Check(damaged.Events.Any(e=>e.Kind=="clipping")&&damaged.Events.Any(e=>e.Kind=="channel-gap"),"Clipping/channel-gap events missing");
             var policyOriginal=first with{Path="original.mp3",AudioIdentity="original",Spectral=first.Spectral! with{CutoffPrevalence=1,CutoffHz=16000,BandDensityDb=Enumerable.Repeat(-80.0,22).ToArray()}};var policyCandidate=first with{Path="candidate.flac",AudioIdentity="different",Spectral=first.Spectral! with{CutoffPrevalence=0,BandDensityDb=Enumerable.Repeat(-30.0,22).ToArray()}};

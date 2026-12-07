@@ -17,15 +17,15 @@ internal static class QualitySpectrum
         double max=Math.Max(1e-20,bands.Max());var db=bands.Select(p=>Math.Round(10*Math.Log10(Math.Max(p,1e-20)/max),1)).ToArray();
         double prevalence=windows==0?0:cutoffs/(double)windows;double? edge=observed.Count==0?null:observed.Order().ElementAt(observed.Count/2);
         bool hum=false;foreach(int hz in new[]{50,60}){int bin=(int)Math.Round(hz*size/(double)rate);if(bin<2||bin+3>=powers.Length)continue;double local=(powers[bin-3]+powers[bin+3])/2;if(powers[bin]>local*100&&powers[bin]>max*.01)hum=true;}
-        return new(size,windows,db,edge,prevalence,prevalence>.6?$"Suspected bandwidth limitation near {edge:F0} Hz in {prevalence:P0} of sampled windows; possible lossy history, not proof of transcoding.":"Inconclusive: no persistent sharp high-frequency cutoff detected. Lossless origin is not established.","Quiet-region level must be interpreted with the waveform; no clean reference SNR is available.",hum?"Narrow 50/60 Hz energy detected; tonal music can mimic hum. Audition quiet regions.":"No strong narrow 50/60 Hz warning in sampled spectrum.");
+        return new(size,windows,db,edge,prevalence,prevalence>.35?$"Suspected bandwidth limitation near {edge:F0} Hz in {prevalence:P0} of sampled windows; possible lossy history, not proof of transcoding.":"Inconclusive: no persistent sharp high-frequency cutoff detected. Lossless origin is not established.","Quiet-region level must be interpreted with the waveform; no clean reference SNR is available.",hum?"Narrow 50/60 Hz energy detected; tonal music can mimic hum. Audition quiet regions.":"No strong narrow 50/60 Hz warning in sampled spectrum.");
     }
     private static double? FindCutoff(double[] power,int rate,int size)
     {
-        for(int hz=14000;hz<Math.Min(22000,rate/2-1500);hz+=500)
+        for(int hz=14000;hz<=Math.Min(21000,rate/2-750);hz+=500)
         {
             double Band(int from,int to){int a=Math.Clamp((int)(from*(double)size/rate),0,power.Length-1),b=Math.Clamp((int)(to*(double)size/rate),a+1,power.Length);return power[a..b].Average();}
             double below=Band(hz-1000,hz),above=Band(hz,hz+1000),basePower=Band(1000,10000);
-            if(below>basePower*.001&&above<below*.01)return hz;
+            if(below>basePower*.0002&&above<below*.02)return hz;
         }
         return null;
     }

@@ -1,0 +1,30 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('src/GrooveSeeker/Web/pipeline.js','utf8');
+const code=source.slice(source.indexOf('const trackActivity=new Map();'),source.indexOf('function updateTrackActivity('));
+const recording={path:'original.mp3',artist:'Artist',title:'Track'};
+const ctx={activeSession:{runs:[{step:'Import',value:{recordings:[recording]}},{step:'Search',value:{results:[{recording,status:'searched',candidates:[{user:'peer',path:'remote.flac',matchScore:1,advertisedLossless:true}]}]}}]},activePartial:null,$:()=>({value:5})};
+vm.createContext(ctx);vm.runInContext(code,ctx);
+const attempt={number:1,referencePath:'original.mp3',peer:'peer',remote:'remote.flac',attempt:1,started:'2026-12-07T10:00:00Z',outcome:'downloading'};
+let view=ctx.sessionTrackView({results:[],acquisition:[attempt]});assert.equal(view.results[0].attemptOutcomes.get('peer|remote.flac').outcome,'downloading');
+view=ctx.sessionTrackView({results:[],acquisition:[attempt,{...attempt,outcome:'failed',completed:'2026-12-07T10:00:20Z',error:'TimeoutException: queue timed out'}]});
+assert.equal(view.results[0].attemptOutcomes.get('peer|remote.flac').outcome,'failed');assert.match(view.results[0].itemLog.join('\n'),/TimeoutException/);assert.match(view.results[0].itemLog.join('\n'),/remote.flac/);
+const done={...attempt,outcome:'duplicate',completed:'2026-12-07T10:00:20Z'};
+view=ctx.sessionTrackView({results:[],acquisition:[attempt,done]});assert.equal(view.results[0].attemptOutcomes.get('peer|remote.flac').duplicate,true);
+console.log('Candidate activity transitions, failure provenance and duplicate outcomes passed.');
+
+ctx.activeSession.assets=[{path:'copy1.flac',referencePath:'original.mp3',status:'downloaded-unverified',sizeBytes:1000},{path:'copy2.flac',referencePath:'original.mp3',status:'downloaded-unverified',sizeBytes:2000}];
+view=ctx.sessionTrackView({results:[]});assert.equal(view.results[0].downloads.length,2);assert.equal(view.results[0].trackColumns.dlCount,2);assert.equal(view.results[0].downloads[1].sizeBytes,2000);
+console.log('Header and details use the reconciled asset list.');
+ctx.activeSession.runs.push({step:'Quality',value:{results:[{input:recording,comparisonId:'old',copies:10,qualityState:'complete'},{input:recording,comparisonId:'current',copies:2,qualityState:'complete'}]}});
+ctx.activeSession.assets.push({...ctx.activeSession.assets[0],path:'COPY1.FLAC'});
+view=ctx.sessionTrackView({results:[]});assert.equal(view.results[0].downloads.length,2);assert.equal(view.results[0].trackColumns.dlCount,2);assert.equal(view.results[0].trackColumns.qualityCount,2);assert.equal(view.results[0].comparisonId,'current');
+console.log('Older comparison totals and case-variant paths cannot inflate current counters.');
+
+ctx.activeSession.comparisonStates={current:{state:'complete',progress:'Ready',candidateCount:2,winner:null}};
+const stale={results:[{input:recording,comparisonId:'current',qualityState:'queued',copies:10}]};
+ctx.activePartial=stale;
+view=ctx.sessionTrackView(stale);
+assert.equal(view.results[0].qualityState,'complete');
+assert.equal(view.results[0].trackColumns.action,null);
+assert.equal(view.results[0].trackColumns.qualityCount,2);
+console.log('Live completion wins over stale current and partial snapshots.');

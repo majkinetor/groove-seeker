@@ -1,0 +1,6 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('src/GrooveSeeker/Web/quality.js','utf8');const code=source.slice(source.indexOf('let qualityStatusTimer=null'),source.indexOf('\nfunction updateGraphPlayheads'));
+let resolve,calls=0,renders=0;const entry={comparisonId:'job',qualityState:'queued'};
+const context={activeSession:{id:'session',runs:[{value:{results:[entry]}}]},current:{view:1},pipelineBusy:false,clearTimeout:()=>{},setTimeout:()=>{},qualityRequest:()=>{calls++;return new Promise(r=>{resolve=r})},drawRuns:()=>{},render:()=>renders++,saveSession:async()=>{},reportClientError:e=>{throw Error(e)}};
+vm.createContext(context);vm.runInContext(code,context);
+(async()=>{const pending=context.monitorQuality(context.current);context.current={view:2};await context.monitorQuality(context.current);assert.equal(calls,1);resolve([{id:'job',state:'complete',progress:'Comparison ready',winner:null,candidateCount:5}]);await pending;assert.equal(entry.qualityState,'complete');assert.equal(entry.copies,5);assert.equal(renders,1);console.log('Quality completion survives table/view updates; concurrent polling remains single-flight.');})().catch(e=>{console.error(e);process.exitCode=1});

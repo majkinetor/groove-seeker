@@ -80,6 +80,7 @@ html,body{max-width:100%;overflow-x:clip}main,.workspace,.workspace>section,.car
 .track-state.quality-trigger.replaced:hover{background:#c7ed92;color:#151e0d;border-color:#c7ed92}
 .cards>.recording.has-winner{border-left:2px solid #d4aa44;padding-left:6px;background:rgba(212,170,68,.04)}
 .cards>.recording.is-replaced{border-left:2px solid #76b662;padding-left:6px;background:rgba(118,182,98,.05)}
+.cards>.recording.is-review{border-left:2px solid #5eb8d9;padding-left:6px;background:rgba(94,184,217,.05)}
 #qualityDialog .q-topbar{display:flex;align-items:center;gap:10px;padding:7px 12px;background:#141c17;border-bottom:1px solid #334538;flex-shrink:0}
 #qualityDialog .q-topbar h2{margin:0;font-size:.88rem;color:#c7ed92;white-space:nowrap}
 #qualityDialog .q-track-name{font-size:.8rem;font-weight:600;color:#e9eee8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:36ch}
@@ -319,6 +320,9 @@ html,body{max-width:100%;overflow-x:clip}main,.workspace,.workspace>section,.car
 #browser .browser-nav,#browser .browser-foot,#browser .browser-filter{display:flex;align-items:center;gap:6px;margin-top:8px}
 #browser .browser-nav button,#browser .browser-foot button{min-height:28px;height:28px;padding:0 10px;font-size:.74rem;white-space:nowrap}
 #browser .browser-nav input,#browser .browser-foot input,#browser .browser-filter input{min-height:28px;height:28px;padding:0 8px;font-size:.75rem;flex:1;min-width:100px}
+#browser #browseExt{flex:0 0 130px;min-width:110px}
+.drop-overlay{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:rgba(12,18,14,.84);backdrop-filter:blur(2px);pointer-events:none}
+.drop-box{padding:26px 38px;border:2px dashed #9bd86f;border-radius:14px;background:#162219;color:#dff7be;font-size:1rem;font-weight:600;letter-spacing:-.01em}
 #browser #browseCount{font-size:.72rem;color:#8fa493;white-space:nowrap;font-variant-numeric:tabular-nums}
 #browser #browseCount:empty{display:none}
 #browser #browseError{margin:4px 0 0;font-size:.72rem;color:#f5cd7a}
@@ -340,19 +344,41 @@ html,body{max-width:100%;overflow-x:clip}main,.workspace,.workspace>section,.car
 .activity-head #closeLogs{margin-left:auto}
 .activity-pre{margin:8px 0 0;min-height:260px;max-height:calc(100vh - 230px);background:#0f1711;border:1px solid #26362b;border-radius:8px;padding:12px;font-size:.75rem;line-height:1.45;overflow:auto}
 
-/* Candidate download selection marks */
-.cand-mark{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:.66rem;font-weight:600;white-space:nowrap;flex:none}
+/* Candidate download selection marks & aligned columns */
+.candidate>summary{align-items:center;gap:10px}
+.candidate>summary strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cand-cols{display:grid;grid-template-columns:96px 46px 66px 115px;align-items:center;gap:8px;flex:0 0 auto;font-size:.7rem;font-variant-numeric:tabular-nums}
+.cand-cols .cc-mark{display:flex;justify-content:flex-end}
+.cand-cols .cc-score{text-align:right;color:#93ab96}
+.cand-cols .cc-fmt{text-align:right;color:#b8cca8}
+.cand-cols .cc-fmt.lossless{color:#c7ed92;font-weight:600}
+.cand-cols .cc-peer{text-align:right;color:#7f9483;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cand-mark{display:inline-flex;align-items:center;justify-content:center;padding:1px 7px;border-radius:999px;font-size:.66rem;font-weight:600;white-space:nowrap;flex:none}
 .cand-mark.downloaded{background:#24432a;border:1px solid #76be69;color:#d6f7c4}
 .cand-mark.selected{background:#1c3123;border:1px solid #59855c;color:#c7ed92}
 .cand-mark.fallback{background:transparent;border:1px solid #304136;color:#7e9384}
+.cand-mark.warn{background:#362a16;border:1px solid #7a5c28;color:#f5cd7a}
+.cand-mark.fail{background:#3a1f1f;border:1px solid #7d3a3a;color:#f5a5a5}
 .candidate.cand-downloaded>summary strong{color:#d6f7c4}
 .candidate.cand-selected>summary strong{color:#f0f8ec}
 
+/* Readable spectrogram frequency axis & live kHz cursor badge */
+#qualityDialog .plot-card[data-visual-kind="spec"] .plot-tag{left:36px}
+#qualityDialog .spec-axis{position:absolute;left:0;top:0;bottom:0;width:32px;display:flex;flex-direction:column;justify-content:space-between;padding:2px 3px;background:rgba(10,15,12,.82);border-right:1px solid #2b3c30;font-size:9px;line-height:1;font-family:ui-monospace,Consolas,monospace;color:#9eb5a2;pointer-events:none;z-index:3;text-align:right;font-variant-numeric:tabular-nums}
+#qualityDialog .spec-freq-badge{position:absolute;top:3px;right:6px;padding:1px 6px;border-radius:4px;background:rgba(12,18,14,.9);border:1px solid #48634e;font-size:10px;font-family:ui-monospace,Consolas,monospace;color:#d6f5b0;pointer-events:none;z-index:4;font-variant-numeric:tabular-nums}
+
+/* Session delete button */
+.history .session-row{display:flex;align-items:center;gap:4px;width:100%}
+.history .session-row .session-item{flex:1 1 0;width:auto;min-width:0}
+.history .session-row .session-del{flex:0 0 26px;width:26px;height:26px;min-height:26px;padding:0;border-radius:5px;background:transparent;border:1px solid transparent;color:#6e8372;font-size:15px;line-height:1;opacity:.55;text-align:center}
+.history .session-row:hover .session-del{opacity:1}
+.history .session-row .session-del:hover{background:#3a1f1f;border-color:#7d3a3a;color:#f5a5a5}
+
 /* Aligned tabular right-side columns for tracklist */
-.tracklist-head{display:grid;grid-template-columns:minmax(0,1fr) 64px 54px 42px 62px 92px;align-items:center;gap:8px;padding:4px 8px;margin-bottom:2px;border-bottom:1px solid #2b3c30;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#718776}
+.tracklist-head{display:grid;grid-template-columns:minmax(0,1fr) 76px 54px 42px 62px 92px;align-items:center;gap:8px;padding:4px 8px;margin-bottom:2px;border-bottom:1px solid #2b3c30;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#718776}
 .tracklist-head .th-num{text-align:right}
 .tracklist-head .th-ctr{text-align:center}
-.rowOverview.row-cols{display:grid;grid-template-columns:64px 54px 42px 62px 92px;align-items:center;gap:8px;max-width:none;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.rowOverview.row-cols{display:grid;grid-template-columns:76px 54px 42px 62px 92px;align-items:center;gap:8px;max-width:none;flex:0 0 auto;font-variant-numeric:tabular-nums}
 .col-cell{display:flex;align-items:center;min-width:0}
 .col-fmt{justify-content:center;font-size:.69rem;font-weight:600;color:#8fa492;letter-spacing:.03em}
 .col-fmt.lossless{color:#c7ed92}
@@ -376,7 +402,27 @@ html,body{max-width:100%;overflow-x:clip}main,.workspace,.workspace>section,.car
 .status-pill.replaced:hover{background:#c7ed92;color:#151e0d;border-color:#c7ed92}
 .status-pill.winner{background:#3a3318;border:1px solid #d4aa44;color:#fae08c}
 .status-pill.winner:hover{background:#f2c95d;color:#1a1608;border-color:#f2c95d}
+.status-pill.review{background:rgba(94,184,217,.12);border-color:#448aa6;color:#9cdbf2}
+.status-pill.review:hover{background:rgba(94,184,217,.22);border-color:#6bc6e8;color:#d6f3ff}
 .status-muted{width:88px;text-align:center;font-size:.72rem;color:#6d8272}
-@media(max-width:600px){.tracklist-head{grid-template-columns:minmax(0,1fr) 52px 40px 32px 52px 74px;gap:4px}.rowOverview.row-cols{grid-template-columns:52px 40px 32px 52px 74px;gap:4px}.cmp-pill{width:46px}.status-pill,.status-muted{width:72px;font-size:.66rem}}
+@media(max-width:600px){.tracklist-head{grid-template-columns:minmax(0,1fr) 60px 40px 32px 52px 74px;gap:4px}.rowOverview.row-cols{grid-template-columns:60px 40px 32px 52px 74px;gap:4px}.cmp-pill{width:46px}.status-pill,.status-muted{width:72px;font-size:.66rem}}
 
 #qualityDialog .q-details-host.is-maximized{position:absolute;inset:8px;z-index:20;overflow:auto;background:#141c17;margin:0;padding:0}#qualityDialog .q-details-host.is-maximized .q-details-head{position:sticky;top:0;z-index:2}#qualityDialog:has(.q-details-host.is-maximized){position:fixed}header .brand-home{position:relative;z-index:6;pointer-events:auto}
+
+/* Analysis is a content-sized progress dialog, independent of the full-screen player. */
+#qualityDialog.is-progress[open]{display:block;position:fixed;inset:0;width:min(560px,calc(100vw - 24px));max-width:560px;height:fit-content;min-height:0;max-height:80dvh;margin:auto;padding:0;overflow-y:auto;border-radius:10px;box-shadow:0 16px 60px #0008}
+#qualityDialog.is-progress .q-topbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:9px 12px;min-height:0;height:auto}
+#qualityDialog.is-progress .q-topbar h2{font-size:.85rem;line-height:1.3;margin:0;flex:none}
+#qualityDialog.is-progress .q-track-name{font-size:.76rem;min-width:0;flex:1 1 180px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#qualityDialog.is-progress .q-outcome{font-size:.7rem;flex:none;margin:0;color:#9db19f}
+#qualityDialog.is-progress .q-close-btn{width:24px;height:24px;min-height:24px;padding:0;font-size:18px;margin:0}
+#qualityDialog.is-progress .q-progress-body{padding:12px;gap:10px;min-height:0;flex:none}
+#qualityDialog.is-progress .q-prog-head{font-size:.76rem;line-height:1.4;min-width:0}
+#qualityDialog.is-progress .q-prog-bar{height:5px;flex:none}
+#qualityDialog.is-progress .q-progress-log-details{font-size:.7rem;color:#9db19f}
+#qualityDialog.is-progress .q-prog-log{height:auto;min-height:0;max-height:160px;font-size:.65rem;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:8px}
+#qualityDialog.is-progress .q-prog-foot{margin:0;padding:0}
+#qualityDialog.is-progress .q-prog-foot button{font-size:.72rem;min-height:26px;height:26px;padding:3px 10px}
+
+.session-size{font-size:.67rem;color:#a7b8a8;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:5.2em;text-align:right}
+@media(max-width:520px){#sessionsDialog .session-date{display:none}}
