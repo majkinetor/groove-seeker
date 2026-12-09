@@ -2,7 +2,6 @@
 
 Groove Seeker downloads better copies of the recordings you own or you can provide metadata for. The input is a list of tracks (music folder, Spotify/YT playlist, MusicBrainz collection). It proceedes to search for candidates via Soulseek, downloads them to a separate folder, and lets you compare them by measurement and by ear. With the help of synchronised listening of all candidates at once (hovering a candidate with the mouse activates its audio) you select winner manualy or automatically based on quality measurements. Finally,  originals can be replaced by winners or they can be collected into destination folder.
 
-
 <img width="3597" height="1830" alt="image" src="https://github.com/user-attachments/assets/917694a4-28b4-458f-9cbd-efb854505306" />
 
 <img width="3639" height="1830" alt="image" src="https://github.com/user-attachments/assets/c2ef4495-84da-488e-8d98-f3838774bf69" />
@@ -40,7 +39,7 @@ Downloads go to `sessions/<session>/downloads` in the root folder; your music fo
 
 ## Quality and listening
 
-Expand a downloaded recording and choose **Quality & listen**. Analysis runs on the server and continues if you close the browser; **Comparisons** reopens finished reports.
+Click on the candidate compairsion icon to see Quality window where you can do synchronised listening, see measurement details and pick a winner. Analysis runs on the server and continues if you close the browser.
 
 | Measurement | Shows                                               |
 | ----------- | --------------------------------------------------- |
