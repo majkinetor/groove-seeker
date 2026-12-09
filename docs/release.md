@@ -8,7 +8,7 @@ Push a `v*` tag (for example `v0.2.0`). The release workflow runs the checks on 
 | ----------- | -------------- |
 | `win-x64`   | windows-latest |
 | `linux-x64` | ubuntu-latest  |
-| `osx-x64`   | macos-13       |
+| `osx-x64`   | macos-15-intel |
 | `osx-arm64` | macos-latest   |
 
 The tag sets the version shown at the bottom of the web interface.
