@@ -14,6 +14,7 @@ When Fingerprint or Spectrum is selected in the pipeline, downloads now queue th
 - FFmpeg integrated LUFS, true peak and loudness range, native sample peak/RMS/crest, per-channel DC/RMS and stereo correlation.
 - Waveform envelope at 50 Hz and timestamped near-full-scale runs, impulse residuals, dense impulse regions, silence, channel gaps and abrupt-boundary warnings.
 - Per-channel full-track spectrogram (common 0–24 kHz, 0 to -100 dBFS display). Native-rate 8192-sample spectral windows sampled throughout the file estimate high-frequency cutoff prevalence and possible narrow 50/60 Hz energy.
+- Vinyl crackle rate: mono 4th-order 6 kHz high-pass, 1 ms frame peaks, ticks above 8× the 41-frame median, counted per minute. Shown as none (<40/min), light (<80), clear (<150) or heavy, with per-second crackle events; the auto-score penalizes rates of 40/min and above. Calibrated on a small set of filed vinyl samples (clean copies 4–15/min, vinyl 56–285/min).
 - Quietest-envelope percentile is reported as a quiet-region observation, not true noise floor or SNR.
 - Whole-track Chromaprint bit similarity, segment scores and reference coverage, replacing the old 120-second cap.
 - Three content anchors refine a coarse envelope offset using normalized waveform correlation at 2 kHz. Linear offset/rate fitting reports confidence, residual, drift and missing reference coverage. Shared-music loudness is measured over the common aligned interval when at least ten seconds are available.
@@ -26,6 +27,12 @@ The player uses a shared Web Audio clock for scheduled candidate starts, offset/
 
 Previews are 48 kHz/16-bit stereo WAV; source measurements use native format. This is a comparison preview, not bit-perfect high-resolution audition. Four copies load per listening group, with a 400 MB encoded-preview memory guard; larger comparison sets can switch groups. Actual fine alignment depends on the material. Low-confidence maps are not automatically applied to playback; manual timing is available.
 
+## Sample filing and removed copies
+
+Middle-click a copy (circle wedge or list row) to file it as a **vinyl**, **hum** or **other** sample. The file is copied to `<root>/samples/<label>/`, with `index.json` mapping source path to copy; choosing the label again removes the copy. Any existing audio file can be filed, including the library original, which is only read. These samples are the calibration set for the crackle detector and a future hum detector.
+
+Copies whose files were deleted after analysis (for example by trimming non-winners) are marked **removed** in the list and dimmed with **DEL** in the circle. Their measurements remain, but they cannot be played from source again or filed as samples.
+
 ## Replacement
 
 Review mode changes the library only through **Use this copy — backup & replace**. Optional automatic mode is off by default. It accepts only a recognized lossy local original and a distinct advertised lossless file satisfying conservative channel/rate, alignment, full-track fingerprint/coverage, duration, loudness, peak, artifact and spectral rules, including measured bandwidth extension over a persistent cutoff in the original. A container change alone does not qualify. Uncertain cases remain unchanged. The decision is rule-qualified, not proof of lossless provenance or universal superior sound.
@@ -34,7 +41,7 @@ Replacement rechecks file hashes, prepares a candidate copy beside the original,
 
 ## Storage and APIs
 
-Comparison manifests, lane reports, previews and spectral images live under the application's local data `GrooveSeeker/sessions/quality/<comparison-id>`. A report snapshot is also written into the session download directory. Preview endpoints accept comparison/lane identifiers, require the existing app token, and serve only generated preview assets. Input paths must be registered in the saved session. Reports include algorithm and FFmpeg version information.
+Comparison manifests, lane reports, previews and spectral images live under the root folder in `sessions/<session>/quality/<comparison-id>`, next to that session's `downloads` and `winners`. Preview endpoints accept comparison/lane identifiers, require the existing app token, and serve only generated preview assets. Input paths must be registered in the saved session. Reports include algorithm and FFmpeg version information.
 
 `QualityWeb` owns persistent comparison jobs and API routes; `QualityAnalysis`, `QualitySpectrum`, `AudioAlignmentAnalyzer`, `QualityPolicy`, and `AudioReplacement` contain analysis, policy and transaction logic. `Web/quality.js` provides the comparison dialog. Session and comparison logs include per-lane errors and progress.
 

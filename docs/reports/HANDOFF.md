@@ -38,11 +38,11 @@ Replacement is a planned first-class, reversible stage. Recheck original identit
 
 Implementation update: exact decoded-audio acquisition is now available in fetch-batch with a configurable target (default 3), bounded source attempts, original/duplicate hash exclusion, per-candidate results, and an acquisition report saved after each attempt. Web pipeline controls remember and pass the target. AudioIdentity decodes full native-rate/channel float64 PCM; FileIdentity hashes original bytes. WAV/FLAC metadata-independent equality was tested using generated fixtures. Near-equivalence (gain/silence/encoding differences), durable automatic resume and the larger analysis/replacement workflow remain unfinished. Historical descriptions below of the old first-success downloader are superseded by this update.
 
-The .NET 10 app has CLI operations and an embedded browser UI, persistent sessions, search checkpoints, parallel Soulseek searches, download and experimental fingerprint/spectrum checks. Main pipeline search uses Soulseek. Digital-service/provider adapters exist but are not integrated into that automatic search pipeline; live provider download reliability remains incomplete. HiFi/Monochrome adapters cover limited unencrypted Tidal manifests. Deezer is metadata enrichment only. Qobuz/Amazon/Deezer download adapters are absent.
+The .NET 10 app has CLI operations and an embedded browser UI, persistent sessions, search checkpoints, parallel Soulseek searches, download and experimental fingerprint/spectrum checks. Main pipeline search uses Soulseek. The HiFi/Monochrome, Jamendo and Deezer adapters were removed in December 2026; Soulseek is the only source. See the [Flacora providers note](../research_notes/Flacora%20providers/) for other options.
 
 The current downloader selects the first accepted transfer rather than acquiring N distinct groups. Current fingerprint analysis covers only the first 120 seconds; spectrum covers the first 60 seconds after mono/44.1k conversion. Loudness, robust defects, whole-track structural mapping, synchronized playback and reversible replacement remain planned. Browser code currently sequences pipeline stages; durable server-owned jobs must precede reliable browser-independent execution.
 
-Useful source entry points: Program.cs, LocalWeb.cs, BatchSearch.cs, BatchDownload.cs, BatchVerification.cs, FingerprintComparison.cs, SpectrumAnalysis.cs and Web/{app.js,pipeline.js,app.css,index.html} under src/GrooveSeeker/.
+Useful source entry points: Program.cs, LocalWeb.cs, BatchSearch.cs, BatchDownload.cs, BatchVerification.cs, FingerprintComparison.cs, SpectrumAnalysis.cs, QualityWeb.cs, QualityAnalysis.cs and Web/{app.js,pipeline.js,quality.js,app.css,index.html} under src/GrooveSeeker/.
 
 ## Local environment and operational notes
 
@@ -68,3 +68,7 @@ Excluded local directories contain generated builds, downloaded tools/audio, scr
 ## 6 December 2026: working quality comparison
 
 See [implementation and limitations](../architecture/quality-workflow.md). New server-owned comparison jobs, full-file measurements, alignment, synchronized listening, rule-based opt-in replacement, backup/Undo, and acquisition-report recovery are implemented. Tests use generated fixtures; no library originals were replaced. The Soulseek timeout escaping the per-candidate handler is fixed and failures now log peer/attempt context. Sessions are behind a header popup. Inspect Git status before continuing. Live reports for the recovered Global Sampler Vol. 002 session contain six candidates across three tracks; these were analyzed with replacement disabled. The service build is `.experimental/quality-v3` on `10.0.0.201:54832`.
+
+## 9 December 2026: samples and crackle
+
+Session data (downloads, winners, quality reports) lives under the root folder in `sessions/<session>/`. Copies can be filed as vinyl/hum/other samples under `<root>/samples`, quality analysis reports a vinyl crackle rate (analysis version 11), and deleted copies are marked removed. The Sessions panel no longer has a New button. See [quality workflow](../architecture/quality-workflow.md). Hum detection is pending more filed hum samples.
