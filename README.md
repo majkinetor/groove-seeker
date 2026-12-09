@@ -1,6 +1,6 @@
 # Groove Seeker
 
-Groove Seeker downloads better copies of the recordings you own or you can provide metadata for. The input is a list of tracks (music folder, Spotify/YT playlist, MusicBrainz collection). It proceedes to search for candidates via Soulseek, downloads them to a separate folder, and lets you compare them by measurement and by ear. With the help of synchronised listening of all candidates at once (hovering a candidate with the mouse activates its audio) you select winner manualy or automatically based on quality measurements. Finally,  originals can be replaced by winners or they can be collected into destination folder.
+Groove Seeker downloads better copies of the recordings you own, or that you can provide metadata for. The input is a list of tracks (music folder, Spotify/YT playlist, MusicBrainz collection). It then searches for candidates via Soulseek, downloads them to a separate folder, and lets you compare them by measurement and by ear. With the help of synchronised listening of all candidates at once (hovering a candidate with the mouse activates its audio) you select a winner manually or automatically based on quality measurements. Finally, originals can be replaced by winners, or winners can be collected into a destination folder.
 
 <img width="3597" height="1830" alt="image" src="https://github.com/user-attachments/assets/917694a4-28b4-458f-9cbd-efb854505306" />
 
@@ -30,19 +30,19 @@ To run from source instead, install the .NET 10 SDK and run `dotnet run --projec
 
 ## Sessions
 
-A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, or a MusicBrainz collection or recording, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run whats missed again or continue an interrupted search.
+A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, or a MusicBrainz collection or recording, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run what was missed again or continue an interrupted search.
 
 Downloads go to `sessions/<session>/downloads` in the root folder; your music folder is only read. Each recording keeps a set number of distinct copies; files with exactly the same decoded audio as one already kept, or as the original, don't count.
 
 > [!WARNING]
-Depending on number of deduplicated candidates you set and number of tracks, disk space that session uses can be quite big. With 5 candidates and 500 tracks, it typically goes over 100GB! Delete sessions when you no longer need them or at least trim some space from their folder using integrated feature.
+> Depending on the number of deduplicated candidates you set and the number of tracks, a session can use a lot of disk space. With 5 candidates and 500 tracks, it typically goes over 100 GB! Delete sessions when you no longer need them, or at least trim their folders with the built-in trim feature.
 
 > [!NOTE]
 > Soulseek searches by artist and title. Recordings with only an ISRC need a lookup or a manual correction first. A lossless extension is a claim by the peer, not verified.
 
 ## Quality and listening
 
-Click on the candidate compairsion icon to see Quality window where you can do synchronised listening, see measurement details and pick a winner. Analysis runs on the server and continues if you close the browser.
+Click the candidate comparison icon to open the Quality window, where you can do synchronised listening, see measurement details and pick a winner. Analysis runs on the server and continues if you close the browser.
 
 | Measurement | Shows                                               |
 | ----------- | --------------------------------------------------- |
@@ -53,22 +53,22 @@ Click on the candidate compairsion icon to see Quality window where you can do s
 | Fingerprint | whole-track similarity to the original              |
 | Alignment   | offset and speed difference to the original         |
 
-The player keeps all copies in time and at matched loudness. Keys 1–4 and mouse hovering over candidate letter/waveform/spectogram switch copies in real time while playing, Space plays and pauses, and issue buttons loop the spot they found. Copies deleted after analysis are marked **removed**.
+The player keeps all copies in time and at matched loudness. Keys 1–4, or hovering the mouse over a candidate's letter, waveform or spectrogram, switch copies in real time while playing, Space plays and pauses, and issue buttons loop the spot they found. Copies deleted after analysis are marked **removed**.
 
-1. Select **winner** by double clicking its letter in the circle
-2. Remove it from circle using right click action (puts it on a standby so you can decide to restore it later)
-3. Use rclick on graph/progress to mark start and end of the loop
-4. Double click the graph to maximize it
+1. Select **winner** by double-clicking its letter in the circle.
+2. Remove a copy from the circle with the right-click action; it goes on standby, so you can restore it later.
+3. Right-click the graph or progress bar to mark the start and end of a loop.
+4. Double-click the graph to maximize it.
 
 See [behavior and limits](docs/architecture/quality-workflow.md).
 
 ### Samples
 
-Middle-click a candidate letter to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it. The feture is used to collect audio for later analytics that can influence the quality measurement algorythms. This is not automtic - the point is to have a collection of defects for later analysis by AI so algorythm parameters can be tweaked for better overall experience and avoiding non-useful or false postive metrics. 
+Middle-click a candidate letter to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it. The feature collects audio for later analysis that can influence the quality measurement algorithms. It is not automatic: the point is to build a collection of defects that AI can later analyze, so algorithm parameters can be tuned for a better overall experience and fewer useless or false-positive metrics.
 
 ## Replacement
 
-**Use this copy — backup & replace** puts a copy in place of the original. Do this for entire tracklist with single Replace/Collect action. Tags and artwork can be carried over, a verified backup goes to session's `backups` folder, and **Undo** restores the exact original. 
+**Use this copy — backup & replace** puts a copy in place of the original. Do this for the entire track list with a single Replace/Collect action. Tags and artwork can be carried over, a verified backup goes to the session's `backups` folder, and **Undo** restores the exact original.
 
 ## Settings
 
@@ -89,7 +89,7 @@ Environment variables:
 | `GROOVE_FFMPEG`             | Path to `ffmpeg`                                                  |
 | `GROOVE_FPCALC`             | Path to `fpcalc`                                                  |
 | `GROOVE_YTDLP`              | Path to `yt-dlp`                                                  |
-| `GROOVE_SOULSEEK_USER`      | Soulseek user name (optional)                                                |
+| `GROOVE_SOULSEEK_USER`      | Soulseek user name (optional)                                     |
 | `GROOVE_SOULSEEK_PASSWORD`  | Soulseek password                                                 |
 | `GROOVE_SEEKER_CONFIG_DIR`  | Where the generated Soulseek account is kept (Windows)            |
 | `GROOVE_SPOTIFY_TOKEN`      | Spotify user token, for the official API and ISRCs                |
