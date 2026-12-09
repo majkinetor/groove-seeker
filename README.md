@@ -34,6 +34,9 @@ A session holds one input and its pipeline runs. Choose a music folder, a Spotif
 
 Downloads go to `sessions/<session>/downloads` in the root folder; your music folder is only read. Each recording keeps a set number of distinct copies; files with exactly the same decoded audio as one already kept, or as the original, don't count.
 
+> [!WARNING]
+Depending on number of deduplicated candidates you set and number of tracks, disk space that session uses can be quite big. With 5 candidates and 500 tracks, it typically goes over 100GB! Delete sessions when you no longer need them or at least trim some space from their folder using integrated feature.
+
 > [!NOTE]
 > Soulseek searches by artist and title. Recordings with only an ISRC need a lookup or a manual correction first. A lossless extension is a claim by the peer, not verified.
 
