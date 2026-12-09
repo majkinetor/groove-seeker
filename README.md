@@ -31,7 +31,7 @@ To run from source instead, install the .NET 10 SDK and run `dotnet run --projec
 
 ## Sessions
 
-A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, or a MusicBrainz collection or recording, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run them again or continue an interrupted search.
+A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, or a MusicBrainz collection or recording, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run whats missed again or continue an interrupted search.
 
 Downloads go to `sessions/<session>/downloads` in the root folder; your music folder is only read. Each recording keeps a set number of distinct copies; files with exactly the same decoded audio as one already kept, or as the original, don't count.
 
