@@ -18,9 +18,9 @@ Download the zip for your system from [Releases](https://github.com/majkinetor/g
 
 | Tool                                         | Needed for                           |
 | -------------------------------------------- | ------------------------------------ |
-| `ffmpeg`                                     | analysis, quality, listening         |
+| [`ffmpeg`](https://ffmpeg.org/download.html) | analysis, quality, listening         |
 | [`fpcalc`](https://acoustid.org/chromaprint) | fingerprint comparison               |
-| `yt-dlp`                                     | YouTube playlists without an API key |
+| [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) | YouTube playlists without an API key |
 
 Each must be on `PATH`, or set in its environment variable (see [Settings](#settings)).
 
