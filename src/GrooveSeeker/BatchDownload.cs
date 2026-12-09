@@ -67,7 +67,7 @@ internal static class BatchDownload
     }
 
     internal static async Task DownloadTrackAsync(
-        Soulseek.SoulseekClient client,
+        Soulseek.SoulseekClient? client,
         JsonElement result,
         int number,
         string output,
@@ -93,11 +93,12 @@ internal static class BatchDownload
             if (refSeconds <= 0) return true;
             if (c.TryGetProperty("durationSeconds", out var cd) && cd.ValueKind == JsonValueKind.Number && Math.Abs(cd.GetDouble() - refSeconds) > 10) return false;
             // 320 kbps MP3 is 40 kB/s; lossless is larger. Anything far below that cannot hold the whole track (snippets, previews, truncated files).
-            return !(c.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.GetInt64() < refSeconds * 40000 * 0.8);
+            return !(c.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.GetInt64() > 0 && sz.GetInt64() < refSeconds * 40000 * 0.8);
         }
         var eligible = result.GetProperty("candidates").EnumerateArray().Where(c => c.TryGetProperty("matchScore", out var score) && score.ValueKind == JsonValueKind.Number && score.GetDouble() >= 0.8 && PlausibleLength(c)).ToArray();
         var choices = eligible.Where(IsLossless).OrderByDescending(c => c.GetProperty("matchScore").GetDouble()).Concat(eligible.Where(IsHighBitrateMp3).OrderByDescending(c => c.GetProperty("matchScore").GetDouble())).Take(target * 5).ToArray();
         if (choices.Length == 0) { addReport(new { number, artist, title, referencePath, status = "not-found", path = (string?)null, reason = "No advertised lossless or 320 kbps MP3 candidate met the name and duration threshold." }); await saveAsync(); return; }
+        double expectSeconds=refSeconds>0?refSeconds:(!string.IsNullOrWhiteSpace(referencePath)?AudioSeconds(referencePath):0);
         var trackSync = new object();
         var reviewFiles = new List<object>();
         var identities = new HashSet<string>();
@@ -169,23 +170,24 @@ internal static class BatchDownload
             activeTasks.Add(Task.Run(async () =>
             {
                 bool slotHeld = true;
-                var peerGate = peerLocks.GetOrAdd(cand.peer, _ => new SemaphoreSlim(1, 1));
+                                var peerGate = peerLocks.GetOrAdd(cand.peer, _ => new SemaphoreSlim(1, 1));
                 bool peerHeld = false;
                 string? error = null;
                 string outcome="failed";string? savedPath=null;
                 var started=DateTimeOffset.UtcNow;
                 try
                 {
-                    string name = $"{number:D4} - {Safe(artist)} - {Safe(title)} - candidate-{attemptNum:D2}-{Guid.NewGuid():N}{cand.ext}";
+                    string name = $"{number:D4} - {Safe(artist)} - {Safe(title)} - candidate-{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(cand.peer + "|" + cand.remote)))[..12].ToLowerInvariant()}{cand.ext}";
                     string destination = Path.Combine(output, name);
-                    if (File.Exists(destination)) { error = "Destination already exists; not overwritten."; return; }
+                    bool reuse = File.Exists(destination) && new FileInfo(destination).Length > 0;
                     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
                     await peerGate.WaitAsync(timeout.Token);
                     peerHeld = true;
                     addAcquisition(new {number,referencePath,artist,title,attempt=attemptNum,remote=cand.remote,peer=cand.peer,outcome="downloading",started});
                     await saveAsync();
                     logErr($"Downloading {number}: {trackLabel} from {cand.peer}...");
-                    await SoulseekDownload.TransferAsync(client, cand.peer, cand.remote, cand.size, destination, timeout.Token, msg => logErr($"Downloading {number} ({trackLabel}): [{slotDisplay}/{target}] {msg} ({cand.peer})"), startTimeout: TimeSpan.FromSeconds(20));
+                    if (reuse) logErr($"Track {number}: reusing earlier download from {cand.peer}.");
+                    else await SoulseekDownload.TransferAsync(client ?? throw new InvalidOperationException("Soulseek is disabled."), cand.peer, cand.remote, cand.size, destination, timeout.Token, msg => logErr($"Downloading {number} ({trackLabel}): [{slotDisplay}/{target}] {msg} ({cand.peer})"), startTimeout: TimeSpan.FromSeconds(20));
                     peerGate.Release(); peerHeld = false;
                     globalSlots.Release(); slotHeld = false;
                     string? fileSha256 = null;
@@ -195,6 +197,8 @@ internal static class BatchDownload
                     string audioIdentity;
                     try { audioIdentity = await AudioIdentity.CalculateAsync(destination); }
                     catch (Exception e) { error = "Audio identity failed: " + e.Message; lock (trackSync) reviewFiles.Add(new { path = destination, reason = error }); return; }
+                    double gotSeconds=AudioSeconds(destination);
+                    if(expectSeconds>0&&gotSeconds>0&&gotSeconds<expectSeconds-10){outcome="short";error=$"Too short: {gotSeconds:F0} s vs {expectSeconds:F0} s (snippet or truncated).";logErr($"Track {number}: {error}");try{File.Delete(destination);}catch{}return;}
                     bool isDup;
                     lock (trackSync) isDup = identities.Contains(audioIdentity);
                     if (isDup)
@@ -250,7 +254,7 @@ internal static class BatchDownload
                     }
                     else outcome="duplicate";
                 }
-                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException or TimeoutException or Soulseek.SoulseekClientException or InvalidOperationException)
+                catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException or TimeoutException or Soulseek.SoulseekClientException or InvalidOperationException or HttpRequestException or JsonException or KeyNotFoundException or ArgumentException or FormatException)
                 {
                     error = $"{e.GetType().Name}: {e.Message}";
                     logErr($"Downloading {number}: attempt {attemptNum} from {cand.peer} failed: {error}. Trying remaining candidates.");
@@ -278,6 +282,7 @@ internal static class BatchDownload
         if (acquired == 0) { addReport(new { number, artist, title, referencePath, status = "no-distinct-candidate", path = (string?)null, reviewFiles = reviewFiles.ToArray(), attempts = attempted, duplicates, reason = lastError ?? "No distinct candidate acquired." }); await saveAsync(); }
     }
     private static string? Text(JsonElement item, string key) => item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    private static double AudioSeconds(string path){try{using var f=TagLib.File.Create(path);return f.Properties.Duration.TotalSeconds;}catch{return 0;}}
     private static bool IsLossless(JsonElement item) => item.TryGetProperty("advertisedLossless", out var value) && value.ValueKind == JsonValueKind.True;
     private static bool IsHighBitrateMp3(JsonElement item) => string.Equals(Path.GetExtension(Text(item, "path")), ".mp3", StringComparison.OrdinalIgnoreCase) && item.TryGetProperty("bitrateKbps", out var bitrate) && bitrate.ValueKind == JsonValueKind.Number && bitrate.GetInt32() >= 320;
     internal static string Safe(string name)

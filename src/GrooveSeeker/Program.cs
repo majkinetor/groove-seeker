@@ -11,17 +11,6 @@ catch (Exception e)
 
 static async Task<int> ExecuteAsync(string[] args)
 {
-if (args.Length is 4 or 5 && args[0] == "search-monochrome") return await MonochromeProvider.SearchAsync(args[1], args[2], args[3], args.Length == 5 ? args[4] : null);
-if (args.Length == 4 && args[0] == "download-monochrome") return await MonochromeDownload.RunAsync(args[1], args[2], args[3]);
-if (args.Length == 4 && args[0] == "search-monochrome-batch") return await MonochromeBatch.SearchAsync(args[1], args[2], args[3]);
-if (args.Length == 3 && args[0] == "fetch-monochrome-batch") return await MonochromeBatchDownload.RunAsync(args[1], args[2]);
-if (args.Length == 3 && args[0] == "enrich-deezer") return await DeezerEnrichment.RunAsync(args[1], args[2]);
-if (args.Length == 3 && args[0] == "search-hifi") return await HifiProvider.SearchAsync(args[1], args[2]);
-if (args.Length == 4 && args[0] == "search-hifi-batch") return await HifiBatch.RunAsync(args[1], args[2], args[3]);
-if (args.Length == 3 && args[0] == "resolve-hifi") return await HifiProvider.ResolveAsync(args[1], args[2]);
-if (args.Length == 5 && args[0] == "resolve-hifi-batch") return await HifiProvider.ResolveAsync(args[1], args[4], args[2], args[3]);
-if (args.Length == 3 && args[0] == "download-hifi") return await HifiDownload.RunAsync(args[1], args[2]);
-if (args.Length == 3 && args[0] == "fetch-hifi-batch") return await HifiBatchDownload.RunAsync(args[1], args[2]);
 
 if (args.Length == 0 || (args.Length == 1 && args[0] == "serve"))
     return await LocalWeb.RunAsync();
@@ -31,9 +20,9 @@ if (args.Length == 1 && args[0] is "--help" or "-h" or "help")
     Console.WriteLine("""
         Groove Seeker — use 'serve' for the local browser interface.
         Input: scan, import-mb, import-isrc, import-spotify-isrc, import-spotify,
-               import-youtube, enrich-deezer, merge, merge-dedupe, review, lookup-links
-        Search: search, search-file, search-batch, search-jamendo, search-hifi, search-hifi-batch, search-monochrome, search-monochrome-batch
-        Download: download, download-batch, fetch-batch, download-jamendo, resolve-hifi, resolve-hifi-batch, download-hifi, fetch-hifi-batch, download-monochrome, fetch-monochrome-batch
+               import-youtube, merge, merge-dedupe, review, lookup-links
+        Search: search, search-file, search-batch
+        Download: download, download-batch, fetch-batch
         Verify: compare, spectrum, verify-batch, lookup-acoustid
         Export: archive
         See README.md for arguments, prerequisites and experimental limitations.
@@ -52,12 +41,6 @@ if (args.Length is 2 or 3 && args[0] == "lookup-acoustid")
 
 if (args.Length >= 2 && args[0] == "import-spotify-isrc")
     return await SpotifyIsrc.RunAsync(args[1..]);
-
-if (args.Length == 4 && args[0] == "download-jamendo")
-    return await JamendoDownload.RunAsync(args[1], args[2], args[3]);
-
-if (args.Length == 3 && args[0] == "search-jamendo")
-    return await JamendoSearch.RunAsync(args[1], args[2]);
 
 if (args.Length == 2 && args[0] == "lookup-links")
     return await MusicBrainzImport.LookupLinksAsync(args[1]);

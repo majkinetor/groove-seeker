@@ -8,7 +8,7 @@ internal record WebCommand(string Command, string[] Arguments, string? OutputPat
 internal record StageRequest(string Json);
 internal record CreateFolderRequest(string Parent, string Name);
 internal record SaveSessionRequest(string Json);
-internal record WebPreferences(string MusicFolder, string? RootFolder = null, bool? AllowAutomaticMbidOverride = null, bool? PreserveMetadataByDefault = null);
+internal record WebPreferences(string MusicFolder, string? RootFolder = null, bool? PreserveMetadataByDefault = null);
 internal record ClientLogRequest(string Message);
 internal static class LocalWeb
 {
@@ -41,7 +41,6 @@ internal static class LocalWeb
             ? Path.GetFullPath(envRoot)
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "GrooveSeeker");
         string musicFolder = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
-        bool allowAutomaticMbidOverride = false;
         bool preserveMetadataByDefault = true;
         if (File.Exists(settingsPath))
         {
@@ -49,7 +48,6 @@ internal static class LocalWeb
             if (settings.RootElement.TryGetProperty("rootFolder", out var configuredRoot) && configuredRoot.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(configuredRoot.GetString())) rootFolder = Path.GetFullPath(configuredRoot.GetString()!);
             else if (settings.RootElement.TryGetProperty("downloadRoot", out var legacyRoot) && legacyRoot.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(legacyRoot.GetString())) rootFolder = Path.GetFullPath(legacyRoot.GetString()!);
             if (settings.RootElement.TryGetProperty("musicFolder", out var configuredMusic) && configuredMusic.ValueKind == System.Text.Json.JsonValueKind.String && !string.IsNullOrWhiteSpace(configuredMusic.GetString())) musicFolder = Path.GetFullPath(configuredMusic.GetString()!);
-            if (settings.RootElement.TryGetProperty("allowAutomaticMbidOverride", out var cfgMbid) && cfgMbid.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False) allowAutomaticMbidOverride = cfgMbid.GetBoolean();
             if (settings.RootElement.TryGetProperty("preserveMetadataByDefault", out var cfgMeta) && cfgMeta.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False) preserveMetadataByDefault = cfgMeta.GetBoolean();
         }
         AppLog.SetDirectory(Path.Combine(rootFolder, "logs"));
@@ -161,7 +159,7 @@ internal static class LocalWeb
             context.Response.ContentType = asset.EndsWith(".js") ? "text/javascript; charset=utf-8" : asset.EndsWith(".svg") ? "image/svg+xml" : "text/css; charset=utf-8";
             await stream.CopyToAsync(context.Response.Body);
         });
-        QualityWeb.Map(app, token, SessionsRoot, FindSessionFolder, () => allowAutomaticMbidOverride);
+        QualityWeb.Map(app, token, SessionsRoot, FindSessionFolder);
         app.MapPost("/api/stage", async (HttpContext context, StageRequest request) =>
         {
             var origin = context.Request.Headers.Origin.ToString();
@@ -200,7 +198,7 @@ internal static class LocalWeb
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException) { AppLog.Write($"request event=handled-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
         });
-        app.MapGet("/api/preferences", (HttpContext context) => context.Request.Headers["X-Groove-Token"] == token ? Results.Json(new { musicFolder, rootFolder, allowAutomaticMbidOverride, preserveMetadataByDefault }) : Results.StatusCode(403));
+        app.MapGet("/api/preferences", (HttpContext context) => context.Request.Headers["X-Groove-Token"] == token ? Results.Json(new { musicFolder, rootFolder, preserveMetadataByDefault }) : Results.StatusCode(403));
         app.MapPost("/api/client-log", (HttpContext context, ClientLogRequest request) =>
         {
             var origin = context.Request.Headers.Origin.ToString();
@@ -228,9 +226,8 @@ internal static class LocalWeb
                 settings["musicFolder"] = path;
                 settings["rootFolder"] = nextRootFolder;
                 settings.Remove("downloadRoot");
-                if (preferences.AllowAutomaticMbidOverride.HasValue) allowAutomaticMbidOverride = preferences.AllowAutomaticMbidOverride.Value;
                 if (preferences.PreserveMetadataByDefault.HasValue) preserveMetadataByDefault = preferences.PreserveMetadataByDefault.Value;
-                settings["allowAutomaticMbidOverride"] = allowAutomaticMbidOverride;
+                settings.Remove("allowAutomaticMbidOverride");
                 settings["preserveMetadataByDefault"] = preserveMetadataByDefault;
                 Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
                 string temp = settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -244,7 +241,7 @@ internal static class LocalWeb
                     QualityWeb.ClearCache();
                     AppLog.SetDirectory(Path.Combine(rootFolder, "logs"));
                 }
-                return Results.Json(new { musicFolder, rootFolder, allowAutomaticMbidOverride, preserveMetadataByDefault, available = Directory.Exists(musicFolder) });
+                return Results.Json(new { musicFolder, rootFolder, preserveMetadataByDefault, available = Directory.Exists(musicFolder) });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException or System.Security.SecurityException) { AppLog.Write($"request event=handled-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
         });
@@ -288,6 +285,33 @@ internal static class LocalWeb
                 return Results.Json(new { root = rootFolder, sessionFolder, path = downloadsPath });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException) { AppLog.Write($"request event=download-session-error error={e}"); return Results.BadRequest(new { error = $"Cannot create session folder: {e.Message}" }); }
+        });
+        Dictionary<string,string> LabelIndex(string label){var f=Path.Combine(rootFolder,"samples",label,"index.json");try{return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(f))??new();}catch(Exception e)when(e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException){return new();}}
+        app.MapGet("/api/labels/{label}", (HttpContext context,string label) =>
+        {
+            if (context.Request.Headers["X-Groove-Token"] != token) return Results.StatusCode(403);
+            if (label is not ("vinyl" or "hum" or "other")) return Results.BadRequest(new{error="Unknown label."});
+            return Results.Json(LabelIndex(label).Keys);
+        });
+        app.MapPost("/api/labels/{label}", async (HttpContext context,string label) =>
+        {
+            if (context.Request.Headers["X-Groove-Token"] != token) return Results.StatusCode(403);
+            if (label is not ("vinyl" or "hum" or "other")) return Results.BadRequest(new{error="Unknown label."});
+            using var doc=await System.Text.Json.JsonDocument.ParseAsync(context.Request.Body);
+            var src=Path.GetFullPath(doc.RootElement.GetProperty("path").GetString()??"");bool on=doc.RootElement.GetProperty("on").GetBoolean();
+            var cmp=OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
+            if(!new[]{".mp3",".flac",".wav",".m4a",".aac",".ogg",".opus",".aif",".aiff",".wma",".ape",".wv"}.Contains(Path.GetExtension(src).ToLowerInvariant()))return Results.BadRequest(new{error="Only audio files can be labelled."});if(on&&!File.Exists(src))return Results.BadRequest(new{error=$"The file is no longer on disk (a later re-run replaced it): {Path.GetFileName(src)}"});
+            var dir=Path.Combine(rootFolder,"samples",label);Directory.CreateDirectory(dir);var index=LabelIndex(label);
+            if(on){if(!index.ContainsKey(src)){var name=Path.GetFileName(src);var dest=Path.Combine(dir,name);for(int i=2;File.Exists(dest);i++)dest=Path.Combine(dir,Path.GetFileNameWithoutExtension(name)+$" ({i})"+Path.GetExtension(name));File.Copy(src,dest);index[src]=Path.GetFileName(dest);}}
+            else if(index.Remove(src,out var copy)){try{File.Delete(Path.Combine(dir,copy));}catch(IOException){}}
+            await File.WriteAllTextAsync(Path.Combine(dir,"index.json"),System.Text.Json.JsonSerializer.Serialize(index,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+            return Results.Json(new{on=index.ContainsKey(src),count=index.Count});
+        });
+        app.MapGet("/api/disk", (HttpContext context) =>
+        {
+            if (context.Request.Headers["X-Groove-Token"] != token) return Results.StatusCode(403);
+            try { var root = Path.GetPathRoot(Path.GetFullPath(rootFolder))!; var drive = new DriveInfo(root); return Results.Json(new { free = drive.AvailableFreeSpace, total = drive.TotalSize, drive = root }); }
+            catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return Results.Json(new { free = (long?)null, total = (long?)null, drive = (string?)null }); }
         });
         app.MapGet("/api/sessions", (HttpContext context) =>
         {
@@ -333,6 +357,26 @@ internal static class LocalWeb
                 return File.Exists(file) ? Results.Content(await File.ReadAllTextAsync(file), "application/json") : Results.NotFound();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppLog.Write($"request event=handled-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
+        });
+        app.MapPost("/api/sessions/{id}/jobs/{job}/claim", async (HttpContext context, string id, string job) =>
+        {
+            if (context.Request.Headers["X-Groove-Token"] != token) return Results.StatusCode(403);
+            if (!Guid.TryParseExact(id, "N", out _) || !Guid.TryParseExact(job, "N", out _)) return Results.BadRequest();
+            string? folder = FindSessionFolder(id); if (folder is null) return Results.NotFound();
+            string file = Path.Combine(folder, "jobs", job + ".json"), claimed = file + ".claimed";
+            try { File.Move(file, claimed); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Results.NotFound(); }
+            try { return Results.Content(await File.ReadAllTextAsync(claimed), "application/json"); } finally { try { File.Delete(claimed); } catch (IOException) { } }
+        });
+        app.MapGet("/api/sessions/{id}/checkpoint", async (HttpContext context, string id, string path) =>
+        {
+            if (context.Request.Headers["X-Groove-Token"] != token) return Results.StatusCode(403);
+            if (!Guid.TryParseExact(id, "N", out _)) return Results.BadRequest();
+            string? folder = FindSessionFolder(id);
+            if (folder is null) return Results.NotFound();
+            string full = Path.GetFullPath(path), root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !full.EndsWith(".checkpoint.json", StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return Results.NotFound();
+            try { return Results.Content(await File.ReadAllTextAsync(full), "application/json"); }
+            catch (IOException e) { return Results.BadRequest(new { error = e.Message }); }
         });
         app.MapPut("/api/sessions/{id}", async (HttpContext context, string id, SaveSessionRequest request) =>
         {
@@ -432,7 +476,9 @@ internal static class LocalWeb
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { AppLog.Write($"request event=session-delete-error error={e}"); return Results.BadRequest(new { error = e.Message }); }
         });
-        app.MapGet("/api/operation",(HttpContext c)=>c.Request.Headers["X-Groove-Token"]!=token?Results.StatusCode(403):Results.Json(new{running=activeCommand!=null,command=activeCommand,jobId=activeJob,sessionId=activeSessionId,started=activeSince,activity=latestActivity}));
+        string? nameCacheId=null,nameCache=null;
+        string? ActiveSessionName(){var id=activeSessionId;if(string.IsNullOrEmpty(id))return null;if(id==nameCacheId)return nameCache;string? n=null;try{var f=FindSessionFolder(id);if(f!=null){using var d=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(f,"session.json")));if(d.RootElement.TryGetProperty("name",out var v)&&v.ValueKind==System.Text.Json.JsonValueKind.String)n=v.GetString();if(string.IsNullOrEmpty(n)&&d.RootElement.TryGetProperty("label",out var l)&&l.ValueKind==System.Text.Json.JsonValueKind.String)n=l.GetString();if(n!=null)n=Path.GetFileName(n.TrimEnd('/',Path.DirectorySeparatorChar));}}catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException){}nameCacheId=id;nameCache=n;return n;}
+        app.MapGet("/api/operation",(HttpContext c)=>c.Request.Headers["X-Groove-Token"]!=token?Results.StatusCode(403):Results.Json(new{running=activeCommand!=null,command=activeCommand,jobId=activeJob,sessionId=activeSessionId,sessionName=ActiveSessionName(),started=activeSince,activity=latestActivity}));
         app.MapPost("/api/operation/{id}/stop",(HttpContext c,string id)=>
         {
             if(c.Request.Headers["X-Groove-Token"]!=token||(!string.IsNullOrEmpty(c.Request.Headers.Origin)&&c.Request.Headers.Origin!=$"{c.Request.Scheme}://{c.Request.Host.Value}"))return Results.StatusCode(403);
@@ -482,15 +528,16 @@ internal static class LocalWeb
         {
             var origin = context.Request.Headers.Origin.ToString();
             if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
-            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["enrich-deezer"] = (2,2), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,7), ["search-jamendo"] = (2,2), ["search-monochrome"] = (3,4), ["download-monochrome"] = (3,3), ["search-monochrome-batch"] = (3,3), ["fetch-monochrome-batch"] = (2,2), ["search-hifi"] = (2,2), ["search-hifi-batch"] = (3,3), ["resolve-hifi"] = (2,2), ["resolve-hifi-batch"] = (4,4), ["download-hifi"] = (2,2), ["fetch-hifi-batch"] = (2,2), ["download-jamendo"] = (3,3), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
+            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,7), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
             if (request.Arguments is null || !arities.TryGetValue(request.Command ?? "", out var count) || request.Arguments.Length < count.min || request.Arguments.Length > count.max || request.Arguments.Any(x => x is null || x.Length > 4096)) return Results.BadRequest(new { error = "Invalid command or arguments." });
             if (!await gate.WaitAsync(0)) return Results.Conflict(new { error = "Another operation is running." });
             string jobId = context.Request.Headers["X-Groove-Job"].ToString();
             var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
             if (Guid.TryParseExact(jobId, "N", out _)) progress[jobId] = messages;
             if(!Guid.TryParseExact(jobId,"N",out _))jobId=Guid.NewGuid().ToString("N");
-            activeSessionId=context.Request.Headers["X-Groove-Session"].ToString();activeJob=jobId;activeCommand=request.Command;activeSince=DateTimeOffset.Now;latestActivity="Starting…";
+            string runSession=context.Request.Headers["X-Groove-Session"].ToString();activeSessionId=context.Request.Headers["X-Groove-Session"].ToString();activeJob=jobId;activeCommand=request.Command;activeSince=DateTimeOffset.Now;latestActivity="Starting…";
             var operationWatch = Stopwatch.StartNew();
+            string? runningMarker = null;
             AppLog.Write($"job={jobId} command={request.Command} event=start argumentCount={request.Arguments.Length}");
             try
             {
@@ -508,6 +555,11 @@ internal static class LocalWeb
                     }
                     else processInfo.ArgumentList.Add(arg);
                 }
+                if (Guid.TryParseExact(runSession, "N", out _))
+                {
+                    try { string? sf = FindSessionFolder(runSession); if (sf is not null) { var jd = Directory.CreateDirectory(Path.Combine(sf, "jobs")); runningMarker = Path.Combine(jd.FullName, jobId + ".running.json"); await File.WriteAllTextAsync(runningMarker, System.Text.Json.JsonSerializer.Serialize(new WebCommand(request.Command!, processInfo.ArgumentList.SkipWhile(x => x != request.Command).Skip(1).ToArray(), request.OutputPath))); } }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppLog.Write($"job={jobId} event=marker-failed error={e.Message}"); }
+                }
                 using var process = Process.Start(processInfo) ?? throw new InvalidOperationException("Could not start operation.");
                 activeProcess=process;
                 var stdout = process.StandardOutput.ReadToEndAsync();
@@ -524,12 +576,17 @@ internal static class LocalWeb
                     }
                     return all.ToString();
                 });
-                using var deadline = request.Command is "search-batch" or "search-fetch-batch" or "fetch-batch" or "fetch-hifi-batch" or "fetch-monochrome-batch" or "verify-batch" or "scan" ? new CancellationTokenSource() : new CancellationTokenSource(TimeSpan.FromMinutes(20));
+                using var deadline = request.Command is "search-batch" or "search-fetch-batch" or "fetch-batch" or "verify-batch" or "scan" ? new CancellationTokenSource() : new CancellationTokenSource(TimeSpan.FromMinutes(20));
                 try { await process.WaitForExitAsync(deadline.Token); }
                 catch (OperationCanceledException) { AppLog.Write($"job={jobId} command={request.Command} event=timeout durationMs={operationWatch.ElapsedMilliseconds}"); process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); return Results.Json(new { exitCode = -1, output = "", error = "Operation timed out." }); }
                 var output = await stdout;
                 var error = await stderr;
                 AppLog.Write($"job={jobId} command={request.Command} event=exit exitCode={process.ExitCode} durationMs={operationWatch.ElapsedMilliseconds} outputChars={output.Length} errorChars={error.Length}");
+                if (Guid.TryParseExact(runSession, "N", out _))
+                {
+                    try { string? sf = FindSessionFolder(runSession); if (sf is not null) { var jd = Directory.CreateDirectory(Path.Combine(sf, "jobs")); await File.WriteAllTextAsync(Path.Combine(jd.FullName, jobId + ".json"), System.Text.Json.JsonSerializer.Serialize(new { command = request.Command, exitCode = process.ExitCode, output, error })); } }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppLog.Write($"job={jobId} event=job-save-failed error={e.Message}"); }
+                }
                 if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(request.OutputPath))
                 {
                     try
@@ -544,12 +601,33 @@ internal static class LocalWeb
                 return Results.Json(new { exitCode = process.ExitCode, output, error });
             }
             catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { AppLog.Write($"job={jobId} command={request.Command} event=exception error={e}"); return Results.Json(new { exitCode = -1, output = "", error = e.Message }); }
-            finally { activeProcess=null;activeCommand=null;activeJob=null;activeSessionId=null;activeSince=null;gate.Release(); if (!string.IsNullOrEmpty(jobId)) _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => progress.TryRemove(jobId, out var ignored)); }
+            finally { if (runningMarker is not null) try { File.Delete(runningMarker); } catch (IOException) { } activeProcess=null;activeCommand=null;activeJob=null;activeSessionId=null;activeSince=null;gate.Release(); if (!string.IsNullOrEmpty(jobId)) _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => progress.TryRemove(jobId, out var ignored)); }
         });
         await app.StartAsync();
         address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
         AppLog.Write($"server event=start process={Environment.ProcessId} address={address}");
         Console.WriteLine($"Groove Seeker is available at {address}/ (press Ctrl+C to stop)");
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var marker = Directory.Exists(SessionsRoot()) ? Directory.EnumerateFiles(SessionsRoot(), "*.running.json", SearchOption.AllDirectories).Select(f => new FileInfo(f)).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault() : null;
+                if (marker is null) return;
+                var job = System.Text.Json.JsonSerializer.Deserialize<WebCommand>(await File.ReadAllTextAsync(marker.FullName));
+                string jobId = marker.Name[..^".running.json".Length];
+                File.Delete(marker.FullName);
+                if (job is null) return;
+                string? sessionId = null;
+                using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(marker.DirectoryName!, "..", "session.json")))) if (doc.RootElement.TryGetProperty("id", out var sid)) sessionId = sid.GetString();
+                AppLog.Write($"job={jobId} command={job.Command} event=resume session={sessionId}");
+                using var handler = new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true };
+                using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                using var msg = new HttpRequestMessage(HttpMethod.Post, address + "/api/run") { Content = System.Net.Http.Json.JsonContent.Create(job) };
+                msg.Headers.Add("X-Groove-Token", token); msg.Headers.Add("X-Groove-Job", jobId); if (sessionId is not null) msg.Headers.Add("X-Groove-Session", sessionId);
+                using var _r = await http.SendAsync(msg);
+            }
+            catch (Exception e) { AppLog.Write($"server event=resume-failed error={e.Message}"); }
+        });
         await app.WaitForShutdownAsync();
         return 0;
     }

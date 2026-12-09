@@ -102,16 +102,18 @@ internal static class BatchSearch
                     object item;
                     object? preview = null;
                     int trackNumber = firstIndex + index + 1;
-                    if (string.IsNullOrWhiteSpace(recording.Artist) || string.IsNullOrWhiteSpace(recording.Title))
-                        item = new { recording, status = "skipped", reason = "Soulseek search requires artist and title; ISRC-only lookup is not supported by this source.", candidates = Array.Empty<SearchCandidate>() };
+                    bool named = !string.IsNullOrWhiteSpace(recording.Artist) && !string.IsNullOrWhiteSpace(recording.Title);
+                    if (!named)
+                        item = new { recording, status = "skipped", reason = "Search requires artist and title.", candidates = Array.Empty<SearchCandidate>() };
                     else
                     {
-                        string query = $"{recording.Artist} {recording.Title}";
+                        string query = $"{recording.Artist} {recording.Title}".Trim();
                         LogErr($"Searching {trackNumber}: {query}");
                         try
                         {
-                            var reference = new RecordingReference(recording.Artist, recording.Title, recording.DurationSeconds ?? 0);
-                            var candidates = await SoulseekSearch.SearchAsync(client, query, reference);
+                            var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0);
+                            var slskTask = SoulseekSearch.SearchAsync(client, query, reference);
+                            var candidates = (await slskTask).OrderByDescending(c => c.MatchScore ?? 0).ToArray();
                             item = new { recording, status = "searched", reason = (string?)null, candidates };
                             preview = new { recording, status = "searched", reason = (string?)null, candidates = candidates.Take(100).ToArray(), totalCandidates = candidates.Length, previewOnly = candidates.Length > 100 };
                         }
@@ -137,7 +139,7 @@ internal static class BatchSearch
             }
             finally
             {
-                try { client.Dispose(); }
+                try { client?.Dispose(); }
                 catch (SynchronizationLockException e) { LogErr($"Soulseek shutdown warning: {e.Message}"); }
             }
             Console.WriteLine(JsonSerializer.Serialize(new

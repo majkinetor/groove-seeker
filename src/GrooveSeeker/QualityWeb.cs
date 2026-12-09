@@ -3,14 +3,14 @@ using System.Text.Json;
 internal record ComparisonRequest(string SessionId,string? Original,string[] Candidates,bool Automatic=false,bool PreserveMetadata=true);
 internal record DecisionRequest(int Candidate,bool PreserveMetadata,bool Automatic=false);
 internal record LaneNoteRequest(int Lane,double OffsetMs,string Note);
-internal record WinnerRequest(int? Winner);
+internal record WinnerRequest(int? Winner,bool Auto=false,string? Why=null,bool Collect=false);
 internal class ComparisonLane
 {
-    public string Path {get;set;}="";public bool Original {get;set;}public double? MatchedLufs{get;set;}public double? SharedStart{get;set;}public double? SharedDuration{get;set;}public QualityMetrics? Metrics{get;set;}public AudioAlignment? Alignment{get;set;}public FingerprintComparison.Evidence? Fingerprint{get;set;}public string? Error{get;set;}public double OffsetMs{get;set;}public string Note{get;set;}="";
+    public string Path {get;set;}="";public bool Original {get;set;}public double? MatchedLufs{get;set;}public double? SharedStart{get;set;}public double? SharedDuration{get;set;}public QualityMetrics? Metrics{get;set;}public AudioAlignment? Alignment{get;set;}public FingerprintComparison.Evidence? Fingerprint{get;set;}public string? Error{get;set;}public double OffsetMs{get;set;}public string Note{get;set;}="";public bool Removed=>!string.IsNullOrEmpty(Path)&&!File.Exists(Path);
 }
 internal class ComparisonJob
 {
-    public string Id{get;set;}="";public string SessionId{get;set;}="";public string State{get;set;}="queued";public string Progress{get;set;}="Queued";public string? SnapshotDirectory{get;set;}public List<ComparisonLane> Lanes{get;set;}=[];public List<string> Log{get;set;}=[];public bool Automatic{get;set;}public bool PreserveMetadata{get;set;}=true;public string Outcome{get;set;}="Review required";public int? Winner{get;set;}
+    public string Id{get;set;}="";public string SessionId{get;set;}="";public string State{get;set;}="queued";public string Progress{get;set;}="Queued";public string? SnapshotDirectory{get;set;}public List<ComparisonLane> Lanes{get;set;}=[];public List<string> Log{get;set;}=[];public bool Automatic{get;set;}public bool PreserveMetadata{get;set;}=true;public string Outcome{get;set;}="Review required";public int? Winner{get;set;}public string? WinnerMovedFrom{get;set;}public bool WinnerAuto{get;set;}public string? WinnerWhy{get;set;}
 }
 internal static class QualityWeb
 {
@@ -23,7 +23,7 @@ internal static class QualityWeb
     private static readonly ConcurrentDictionary<string,string> ComparisonFolders=new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string,(DateTime Stamp,ComparisonJob Job)> ListCache=new(StringComparer.OrdinalIgnoreCase);
     public static void ClearCache()=>ComparisonFolders.Clear();
-    public static void Map(WebApplication app,string token,Func<string> getSessionsRoot,Func<string,string?> findSessionFolder,Func<bool>? allowAutoMbidOverride=null)
+    public static void Map(WebApplication app,string token,Func<string> getSessionsRoot,Func<string,string?> findSessionFolder)
     {
         bool Auth(HttpContext c)=>c.Request.Headers["X-Groove-Token"]==token && (string.IsNullOrEmpty(c.Request.Headers.Origin)||c.Request.Headers.Origin==$"{c.Request.Scheme}://{c.Request.Host.Value}");
         string? TryFindFolder(string id)
@@ -172,7 +172,7 @@ internal static class QualityWeb
                 }
                 lock(job){job.State=job.Lanes.Any(l=>l.Error!=null)?"partial":"complete";job.Progress="Comparison ready";}
                 var decision=QualityPolicy.Choose(job.Lanes);lock(job){job.Outcome=decision.Reason;}
-                if(job.Automatic&&decision.Candidate>=1){string? sDir=findSessionFolder(job.SessionId);string? bDir=sDir is null?null:Path.Combine(sDir,"backups");await AudioReplacement.Apply(job.Lanes[0].Metrics!,job.Lanes[decision.Candidate].Metrics!,Folder(job.Id),job.PreserveMetadata,allowAutoMbidOverride?.Invoke()??false,bDir);lock(job){job.Outcome="Automatically replaced; verified backup available. "+decision.Reason;}}
+                if(job.Automatic&&decision.Candidate>=1){string? sDir=findSessionFolder(job.SessionId);string? bDir=sDir is null?null:Path.Combine(sDir,"backups");await AudioReplacement.Apply(job.Lanes[0].Metrics!,job.Lanes[decision.Candidate].Metrics!,Folder(job.Id),job.PreserveMetadata,false,bDir);lock(job){job.Outcome="Automatically replaced; verified backup available. "+decision.Reason;}}
                 await Save(job);
             }
             catch(OperationCanceledException){lock(job){job.State="cancelled";job.Progress="Cancelled; completed measurements retained.";}await Save(job);}
@@ -244,6 +244,8 @@ internal static class QualityWeb
                 string downloadsPrefix=Path.GetFullPath(Path.Combine(sessionDir,"downloads")).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar)+Path.DirectorySeparatorChar;
                 var cmp=OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal;
                 bool AllowedPath(string p){string full=Path.GetFullPath(p);return File.Exists(full)&&(registered.Contains(full)||full.StartsWith(downloadsPrefix,cmp));}
+                request=request with{Original=request.Original is not null&&AllowedPath(request.Original)?request.Original:null,Candidates=request.Candidates.Where(AllowedPath).ToArray()};
+                if(request.Candidates.Length==0)throw new ArgumentException("No candidate audio file exists anymore for this track.");
                 var paths=(request.Original is null?request.Candidates:new[]{request.Original}.Concat(request.Candidates)).Distinct(registered.Comparer).ToArray();
                 if(paths.Any(p=>!AllowedPath(p)))throw new ArgumentException("Audio must be an existing file registered in this session.");
                 var normalizedSet=new HashSet<string>(paths.Select(Path.GetFullPath),registered.Comparer);
@@ -282,7 +284,7 @@ internal static class QualityWeb
             string? qualityDir=sessionDir is null?null:Path.Combine(sessionDir,"quality");
             if(qualityDir is not null&&Directory.Exists(qualityDir))
                 foreach(var file in Directory.EnumerateDirectories(qualityDir).Select(d=>Path.Combine(d,"comparison.json")).Where(File.Exists))try{var stamp=File.GetLastWriteTimeUtc(file);var j=ListCache.TryGetValue(file,out var hit)&&hit.Stamp==stamp?hit.Job:JsonSerializer.Deserialize<ComparisonJob>(File.ReadAllText(file),QualityAnalysis.Json);if(j is not null)ListCache[file]=(stamp,j);if(j?.SessionId==sessionId){ComparisonFolders[j.Id]=Path.GetDirectoryName(file)!;jobs.Add(j);}}catch(IOException){}catch(JsonException){}
-            if(summary==true)return Results.Json(jobs.Select(j=>new{j.Id,j.State,j.Progress,j.Winner,candidateCount=j.Lanes.Count(l=>!l.Original)}),QualityAnalysis.Json);
+            if(summary==true)return Results.Json(jobs.Select(j=>new{j.Id,j.State,j.Progress,j.Winner,winnerAuto=j.WinnerAuto,winnerWhy=j.WinnerWhy,candidateCount=j.Lanes.Count(l=>!l.Original)}),QualityAnalysis.Json);
             return Results.Json(jobs.Select(j=>new {j.Id,j.SessionId,j.State,candidateCount=j.Lanes.Count(l=>!l.Original),lanes=j.Lanes.Select(l=>new {l.Path,l.Original,exists=File.Exists(l.Path),durationSeconds=l.Metrics?.Duration,sizeBytes=l.Metrics?.Bytes,sampleRate=l.Metrics?.SampleRate,bitrateKbps=l.Metrics?.BitrateKbps,fingerprintSimilarity=l.Fingerprint?.FingerprintBitSimilarity,qualityState=l.Error is not null?"failed":l.Metrics is not null?"measured":j.State,error=l.Error})}),QualityAnalysis.Json);
         });
         app.MapPost("/api/comparisons/{id}/cancel",async(HttpContext c,string id)=>{if(!Auth(c))return Results.StatusCode(403);try{var job=await Load(id);if(job.State is "queued" or "running")Cancellations.GetOrAdd(id,_=>new()).Cancel();return Results.Ok();}catch(Exception e){return Results.BadRequest(new{error=e.Message});}});
@@ -307,10 +309,18 @@ internal static class QualityWeb
                     else return Results.NotFound();
                 }
                 else if(!File.Exists(file))return Results.NotFound();
+                else if(asset=="spectrum.png"&&PngWidth(file)!=3200)
+                {
+                    // Older analyses drew ffmpeg's legend (unreadable axes); redraw the plain plot from the cached preview.
+                    await EnsurePreview(id,lane,laneDir);string src=Path.Combine(laneDir,"preview.flac");if(!File.Exists(src))src=Path.Combine(laneDir,"preview.wav");
+                    if(File.Exists(src))try{await QualityAnalysis.Ffmpeg("-v","error","-nostdin","-y","-i",src,"-lavfi","showspectrumpic=s=3200x1280:mode=separate:legend=0:scale=log:fscale=lin:drange=100:limit=0:stop=24000","-frames:v","1",file);}catch{}
+                }
+                if(asset=="spectrum.png"){c.Response.Headers.CacheControl="no-cache";return Results.File(file,contentType);}
                 c.Response.Headers.CacheControl="private, max-age=86400, immutable";
                 return Results.File(file,contentType,enableRangeProcessing:true);
             }catch(ArgumentException){return Results.NotFound();}
         });
+        static int PngWidth(string f){try{using var fs=File.OpenRead(f);var b=new byte[24];if(fs.Read(b,0,24)<24)return 0;return (b[16]<<24)|(b[17]<<16)|(b[18]<<8)|b[19];}catch{return 0;}}
         // A short decoded slice of a lane's preview, so listening starts at once while the full preview loads in the background.
         app.MapGet("/api/comparisons/{id}/{lane:int}/window.wav",async(HttpContext c,string id,int lane,double start,double length)=>
         {
@@ -342,12 +352,84 @@ internal static class QualityWeb
             {
                 var job=await Load(id);
                 if(request.Winner is int w&&(w<0||w>=job.Lanes.Count))throw new ArgumentException("Invalid winner lane");
-                job.Winner=request.Winner;
+                string? sDir=findSessionFolder(job.SessionId);
+                if(sDir is not null&&!job.Lanes.Any(l=>l.Original))await MoveWinner(job,request.Winner,sDir,request.Collect);
+                job.Winner=request.Winner;job.WinnerAuto=request.Auto&&request.Winner!=null;job.WinnerWhy=job.WinnerAuto?request.Why:null;
                 if(request.Winner is int idx){string letter=((char)('A'+idx)).ToString();job.Outcome=job.Lanes[idx].Original?$"Winner selected: {letter} · Original retained":$"Winner selected: {letter} · {Path.GetFileName(job.Lanes[idx].Path)}";}
                 await Save(job);
                 return Results.Json(new{winner=job.Winner,outcome=job.Outcome},QualityAnalysis.Json);
             }catch(Exception e){return Results.BadRequest(new{error=e.Message});}finally{gate.Release();}
         });
+        static async Task MoveWinner(ComparisonJob job,int? next,string sDir,bool collect)
+        {
+            if(job.Winner is int prev&&prev!=next&&prev<job.Lanes.Count&&job.WinnerMovedFrom is string from)
+            {
+                var lane=job.Lanes[prev];if(File.Exists(lane.Path)&&!File.Exists(from)){Directory.CreateDirectory(Path.GetDirectoryName(from)!);File.Move(lane.Path,from);}
+                lane.Path=from;job.WinnerMovedFrom=null;
+            }
+            if(collect&&next is int w&&job.WinnerMovedFrom is null&&File.Exists(job.Lanes[w].Path))
+            {
+                var lane=job.Lanes[w];string folder=Path.Combine(sDir,"winners",await SourceFolderName(sDir));Directory.CreateDirectory(folder);
+                string name=Path.GetFileNameWithoutExtension(lane.Path),ext=Path.GetExtension(lane.Path);
+                var m=System.Text.RegularExpressions.Regex.Match(name,@"^(\d+) - (.+?) - candidate-[0-9a-f]+$");
+                if(m.Success)name=$"{int.Parse(m.Groups[1].Value):D2} - {m.Groups[2].Value}";
+                string dest=Path.Combine(folder,name+ext);if(string.Equals(Path.GetFullPath(lane.Path),Path.GetFullPath(dest),StringComparison.OrdinalIgnoreCase))return;
+                var esc=System.Text.RegularExpressions.Regex.Escape(name);string old=Path.Combine(folder,".replaced");
+                foreach(var f in Directory.GetFiles(folder).Where(f=>System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileNameWithoutExtension(f),$@"^{esc}( \(\d+\))?$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))){Directory.CreateDirectory(old);string t=Path.Combine(old,Path.GetFileName(f));for(int n=2;File.Exists(t);n++)t=Path.Combine(old,$"{Path.GetFileNameWithoutExtension(f)} ({n}){Path.GetExtension(f)}");File.Move(f,t);AppLog.Write($"winner event=superseded file={f} to={t}");}
+                File.Move(lane.Path,dest);job.WinnerMovedFrom=lane.Path;lane.Path=dest;
+                AppLog.Write($"winner event=moved from={job.WinnerMovedFrom} to={dest}");
+            }
+        }
+        static async Task<string> SourceFolderName(string sDir)
+        {
+            string cache=Path.Combine(sDir,"winners",".source-name");
+            if(File.Exists(cache)&&(await File.ReadAllTextAsync(cache)).Trim() is {Length:>0} cached)return cached;
+            string input="",result;
+            try{using var doc=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(sDir,"session.json")));if(doc.RootElement.TryGetProperty("input",out var i)&&i.ValueKind==JsonValueKind.String)input=i.GetString()!;}catch(Exception e)when(e is IOException or JsonException){}
+            string? domain=null,title=null;
+            if(Uri.TryCreate(input,UriKind.Absolute,out var uri))
+            {
+                string host=uri.Host.ToLowerInvariant();var seg=uri.AbsolutePath.Split('/',StringSplitOptions.RemoveEmptyEntries);
+                using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(20)};http.DefaultRequestHeaders.UserAgent.ParseAdd("GrooveSeeker/0.1 (+https://github.com/majkinetor/Groove-Seeker)");
+                try
+                {
+                    if(host.EndsWith("spotify.com"))
+                    {
+                        domain="Spotify";
+                        if(seg.Length>=2&&seg[^2]=="collection"&&seg[^1]=="tracks")title="Liked Songs";
+                        else if(seg.Length>=2&&seg[^2]=="playlist")
+                        {
+                            string html=await http.GetStringAsync($"https://open.spotify.com/embed/playlist/{seg[^1]}");
+                            var sc=System.Text.RegularExpressions.Regex.Match(html,"<script\\s+id=\"__NEXT_DATA__\"[^>]*>(.*?)</script>",System.Text.RegularExpressions.RegexOptions.Singleline);
+                            if(sc.Success){using var j=JsonDocument.Parse(sc.Groups[1].Value);var en=j.RootElement.GetProperty("props").GetProperty("pageProps").GetProperty("state").GetProperty("data").GetProperty("entity");title=(en.TryGetProperty("name",out var n)?n:en.GetProperty("title")).GetString();}
+                            title??=seg[^1];
+                        }
+                    }
+                    else if(host.EndsWith("musicbrainz.org"))
+                    {
+                        domain="MusicBrainz";
+                        if(seg.Length>=2&&seg[^2]=="collection"){using var j=JsonDocument.Parse(await http.GetStringAsync($"https://musicbrainz.org/ws/2/collection/{seg[^1]}?fmt=json"));title=j.RootElement.GetProperty("name").GetString();title??=seg[^1];}
+                    }
+                    else if(host.EndsWith("youtube.com")||host=="youtu.be")
+                    {
+                        domain="YouTube";string? list=System.Web.HttpUtility.ParseQueryString(uri.Query)["list"];
+                        if(list is not null)
+                        {
+                            string html=await http.GetStringAsync($"https://www.youtube.com/playlist?list={Uri.EscapeDataString(list)}");
+                            var t=System.Text.RegularExpressions.Regex.Match(html,"<meta property=\"og:title\" content=\"([^\"]*)\"");
+                            title=t.Success?System.Net.WebUtility.HtmlDecode(t.Groups[1].Value):list;
+                        }
+                    }
+                }
+                catch(Exception e)when(e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException){AppLog.Write($"winner event=source-name-error input={input} error={e.Message}");title??=seg.LastOrDefault();}
+            }
+            else if(input.Length>0)title=Path.GetFileName(input.TrimEnd('\\','/'));
+            result=domain is null?(title??"Session"):title is null?domain:$"{domain} - {title}";
+            result=string.Concat(result.Select(ch=>Path.GetInvalidFileNameChars().Contains(ch)?'_':ch)).Trim().TrimEnd('.');
+            if(result.Length>120)result=result[..120].Trim();
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);await File.WriteAllTextAsync(cache,result);
+            return result;
+        }
         (int files,long bytes,int tracks,int skipped) TrimPart(string id,string sessionDir,string part,bool dry)
         {
             string root=Path.GetFullPath(sessionDir).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar)+Path.DirectorySeparatorChar;
@@ -414,7 +496,7 @@ internal static class QualityWeb
                 if(request.Candidate<1||request.Candidate>=job.Lanes.Count||!job.Lanes[0].Original)throw new ArgumentException("Choose a candidate with a linked original.");
                 var original=job.Lanes[0].Metrics??throw new IOException("Original analysis failed");var winner=job.Lanes[request.Candidate].Metrics??throw new IOException("Candidate analysis failed");
                 string? sDir=findSessionFolder(job.SessionId);string? bDir=sDir is null?null:Path.Combine(sDir,"backups");
-                var result=await AudioReplacement.Apply(original,winner,Folder(id),request.PreserveMetadata,!request.Automatic,bDir);job.Winner=request.Candidate;job.Outcome="Replaced with "+Path.GetFileName(winner.Path)+"; verified backup available.";await Save(job);return Results.Json(result,QualityAnalysis.Json);
+                var result=await AudioReplacement.Apply(original,winner,Folder(id),request.PreserveMetadata,!request.Automatic,bDir);job.Winner=request.Candidate;job.WinnerAuto=false;job.WinnerWhy=null;job.Outcome="Replaced with "+Path.GetFileName(winner.Path)+"; verified backup available.";await Save(job);return Results.Json(result,QualityAnalysis.Json);
             }catch(Exception e){AppLog.Write("replacement: "+e);return Results.BadRequest(new{error=e.Message});}finally{gate.Release();}
         });
         app.MapPost("/api/comparisons/{id}/undo",async(HttpContext c,string id)=>{if(!Auth(c))return Results.StatusCode(403);try{var result=await AudioReplacement.Undo(Folder(id));var job=await Load(id);job.Outcome="Original restored from verified backup.";await Save(job);return Results.Json(result,QualityAnalysis.Json);}catch(Exception e){return Results.BadRequest(new{error=e.Message});}});

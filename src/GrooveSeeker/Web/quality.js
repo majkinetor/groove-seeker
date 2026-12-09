@@ -9,6 +9,11 @@ function qualityRequest(url,body){return authorizedFetch(url,{headers:{'X-Groove
 function qualityFmtTime(sec){const s=Math.max(0,Number(sec)||0);return `${Math.floor(s/60)}:${(s%60).toFixed(1).padStart(4,'0')}`}
 function qualityFmtShort(sec){const s=Math.max(0,Number(sec)||0);return `${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`}
 function qualityCleanName(path){const base=(path||'').split(/[\\/]/).pop()||'';return base.replace(/^\d{4}\s*-\s*/,'').replace(/\s*-\s*candidate-\d+-[a-f0-9]{16,32}(?=\.[^.]+$|$)/i,'')}
+function qualityDuplicateOf(i){const ls=comparisonJob?.lanes||[],m=ls[i]?.metrics;if(!m?.pcmMd5)return null;const L=k=>String.fromCharCode(65+k);
+  for(let k=0;k<i;k++){const o=ls[k]?.metrics;if(o?.pcmMd5===m.pcmMd5)return{text:`= ${L(k)}`,cls:'warn',tip:`Bit-identical decoded audio to ${L(k)}: a duplicate, only tags or container differ.`}}
+  for(let k=0;k<ls.length;k++){if(k===i)continue;const o=ls[k]?.metrics;if(o?.pcm16Md5&&o.pcm16Md5===m.pcm16Md5&&(o.bitDepth||16)>(m.bitDepth||16))return{text:`≈ ${L(k)} 16-bit`,cls:'warn',tip:`Same audio as ${L(k)}, truncated to 16 bits.`}}
+  for(let k=0;k<ls.length;k++){if(k===i)continue;const o=ls[k]?.metrics;if(o?.pcm16Md5&&o.pcm16Md5===m.pcm16Md5&&(o.bitDepth||16)<(m.bitDepth||16))return{text:`⊃ ${L(k)}`,cls:'good',tip:`Higher-resolution source of ${L(k)} (${L(k)} is this audio truncated to 16 bits).`}}
+  return null}
 function qualityRefDuration(){return comparisonJob?.lanes?.[0]?.metrics?.duration||comparisonJob?.lanes?.find(l=>l.metrics)?.metrics?.duration||1}
 function qualityActiveIndices(){return (comparisonJob?.lanes||[]).map((_,i)=>i).filter(i=>!qualityStandby.has(i))}
 
@@ -31,7 +36,9 @@ function qualitySyncUrl(id){
   if(next!==location.pathname+location.search+location.hash)window.history.replaceState(null,'',next);
 }
 
+let qualityTracklistStale=false;
 function qualityClose(){
+  if(qualityTracklistStale){qualityTracklistStale=false;if(typeof drawRuns==='function')drawRuns();if(current&&typeof render==='function')render(current)}
   qualityGeneration++;qualityLoading=false;qualityAbort?.abort();qualityAbort=null;qualityDecoding.clear();clearTimeout(qualityTimer);qualityStop();
   qualityAudio?.close();qualityAudio=null;qualityBuffers=[];qualityLoadedLanes=[];qualityWindows=[];qualityLoad=[];qualityWinFetch.clear();
   for(const url of qualityUrls)URL.revokeObjectURL(url);
@@ -40,7 +47,11 @@ function qualityClose(){
   qualitySyncUrl(null);
 }
 
-let qualityKeyBound=false;
+let qualityKeyBound=false;let qualityFromKey=null;
+function qualityRowTarget(r,resolved){if(resolved)return r.querySelector('.cmp-pill:not(:disabled):not(.busy)');return r.classList.contains('is-review')?r.querySelector('.status-pill.review')||r.querySelector('.cmp-pill:not(:disabled):not(.warn):not(.busy)'):null}
+function qualityNextReview(resolved){const rows=[...document.querySelectorAll('details.card.recording')];const at=rows.findIndex(r=>r.dataset.detailKey===qualityFromKey);const order=[...rows.slice(at+1),...rows.slice(0,Math.max(at,0))];return order.find(r=>qualityRowTarget(r,resolved))||null}
+function qualityGoNext(resolved){resolved=resolved===true;if(qualityTracklistStale){qualityTracklistStale=false;if(typeof drawRuns==='function')drawRuns();if(current&&typeof render==='function')render(current)}const row=qualityNextReview(resolved);if(!row){const o=document.getElementById('qualityOutcome');if(o)o.textContent=resolved?'No other tracks with candidates.':'No more tracks to review.';return}if(comparisonDialog?.open){qualityGeneration++;qualityStop();qualityAbort?.abort();qualityAbort=null;qualityDecoding.clear();qualityLoading=false;qualityAudio?.resume?.().catch(()=>{});const o=document.getElementById('qualityOutcome');if(o)o.textContent='Loading next…'}row.scrollIntoView({block:'center'});qualityRowTarget(row,resolved).click()}
+function qualityAutoplayOn(){try{return localStorage.getItem('qualityAutoplay')==='1'}catch{return false}}
 function qualityShell(trackTitle,outcome,extraButtons=[],progressMode=false){
   if(!comparisonDialog){
     comparisonDialog=el('dialog');comparisonDialog.id='qualityDialog';document.body.append(comparisonDialog);
@@ -58,6 +69,8 @@ function qualityShell(trackTitle,outcome,extraButtons=[],progressMode=false){
         qualityToggle();
         return;
       }
+      if(e.key==='n'||e.key==='N'){e.preventDefault();qualityGoNext(e.shiftKey);return}
+      if(e.key==='w'||e.key==='W'){e.preventDefault();qualitySetWinner(qualitySelected);return}
       if(/^[1-9]$/.test(e.key)){
         const active=qualityActiveIndices();
         const target=active[Number(e.key)-1];
@@ -73,6 +86,7 @@ function qualityShell(trackTitle,outcome,extraButtons=[],progressMode=false){
   const o=el('span',outcome||'','q-outcome');o.id='qualityOutcome';if(outcome)o.title=outcome;top.append(o);
   const winSlot=el('span','','q-winner-slot');winSlot.id='qualityWinnerSlot';top.append(winSlot);
   for(const b of extraButtons)top.append(b);
+  const ap=el('label',null,'q-autoplay');ap.title='Start playback when a comparison opens';const apBox=el('input');apBox.type='checkbox';apBox.checked=qualityAutoplayOn();apBox.onchange=()=>{try{localStorage.setItem('qualityAutoplay',apBox.checked?'1':'0')}catch{}};ap.append(apBox,document.createTextNode(' Autoplay'));top.append(ap);
   const closeBtn=button('×',()=>comparisonDialog.close());
   closeBtn.className='q-btn q-close-btn';
   closeBtn.title='Close (Esc)';
@@ -141,14 +155,11 @@ async function qualityHistory(parent){
 async function qualityPoll(id){
   clearTimeout(qualityTimer);
   qualitySyncUrl(id);
-  if(!comparisonDialog?.open){
-    qualityShell('','Loading…',[],true);
-    const body=el('div',null,'q-progress-body');
-    body.append(el('div','Loading comparison…','q-prog-head'));
-    comparisonDialog.append(body);
-  }
+  const wasOpen=Boolean(comparisonDialog?.open);
   comparisonJob=await qualityRequest('/api/comparisons/'+id);
-  if(!comparisonDialog.open)return;
+  const running=['running','queued'].includes(comparisonJob.state);
+  if(!wasOpen){if(comparisonDialog?.open)return;if(running)qualityShell('','',[],true)}
+  else if(!comparisonDialog.open)return;
   if(['running','queued'].includes(comparisonJob.state)){
     const total=comparisonJob.lanes?.length||1;
     const done=(comparisonJob.lanes||[]).filter(l=>l.metrics||l.error).length;
@@ -170,6 +181,7 @@ async function qualityPoll(id){
   }else{
     syncQualityWinnerToSession(comparisonJob.id,comparisonJob.winner??null);
     await renderQuality(comparisonJob);
+    if(qualityAutoplayOn()&&navigator.userActivation?.hasBeenActive!==false&&comparisonDialog.open&&comparisonJob?.id===id&&!qualityPlaying)qualityToggle().catch(()=>{});
   }
 }
 
@@ -358,14 +370,14 @@ function qualityLoadUi(){
     const i=Number(tr.dataset.copyIndex),l=qualityLoad[i],td=tr.firstElementChild;if(!td)continue;
     let tag=td.querySelector('.q-load');
     const busy=l&&(l.phase==='download'||l.phase==='decode'||l.phase==='queued'),failed=l?.phase==='error';
-    if(!busy&&!failed){tag?.remove();continue}
     if(!tag){tag=el('span',null,'q-load');tag.append(el('span',null,'q-load-text'),el('span',null,'q-load-bar'));td.append(tag);}
+    tag.classList.toggle('is-idle',!busy&&!failed);if(!busy&&!failed){tag.title='';continue}
     const s=qualityLaneSrc[i];
     const live=s?.kind==='win'?'streaming · ':s?.kind==='wait'?'buffering · ':'';
     tag.querySelector('.q-load-text').textContent=failed?'load failed':live+(l.phase==='decode'?'decoding':l.phase==='queued'?'queued':`${Math.round(l.p*100)}%`);
     tag.style.setProperty('--p',`${Math.round((l.p||0)*100)}%`);
     tag.classList.toggle('is-failed',failed);
-    tag.title=failed?'The full preview did not load; windows still play':'The full preview loads in the background; until then this copy plays from short windows';
+    tag.title=failed?'The full preview did not load; windows still play':tag.querySelector('.q-load-text').textContent+' — the full preview loads in the background; until then this copy plays from short windows';
   }
 }
 
@@ -408,10 +420,10 @@ function qualityMix(){
 async function qualitySelectLane(i,scrollVisual=false){
   if(!comparisonJob||!comparisonJob.lanes[i]?.metrics||qualityStandby.has(i))return;
   qualitySelected=i;
-  qualityMix();
+  qualityMix();qualityBuildSide();
+  if(qualityFullPlot&&qualityFullPlot.lane!==i){qualityFullPlot={...qualityFullPlot,lane:i};qualityPlaceFull()}
   if(scrollVisual&&comparisonDialog){
     const plot=comparisonDialog.querySelector(`.plot-card[data-visual-lane="${i}"][data-visual-kind="wave"]`)||comparisonDialog.querySelector(`.plot-card[data-visual-lane="${i}"]`);
-    if(plot)plot.scrollIntoView({block:'nearest',behavior:'smooth'});
   }
   // the chosen copy's full preview loads next, ahead of the queue
   const gen=qualityGeneration;
@@ -428,8 +440,7 @@ async function qualityToggle(){
     qualityLoading=true;
     if(btn)btn.disabled=true;
     if(!qualityAudio)qualityAudio=new AudioContext();
-    await qualityAudio.resume();
-    if(!qualityBuffers.length)qualityBuffers=new Array(comparisonJob.lanes.length).fill(null);
+    await Promise.race([qualityAudio.resume(),new Promise(r=>setTimeout(r,800))]);if(qualityAudio.state!=='running'){const m=$('qualityMessage');if(m)m.textContent='Browser blocked audio — click play to start.';return}    if(!qualityBuffers.length)qualityBuffers=new Array(comparisonJob.lanes.length).fill(null);
     if(!qualityBuffers[qualitySelected]&&comparisonJob.lanes[qualitySelected]?.metrics){
       if(btn)btn.textContent='…';
       const{rate,offset}=qualityLaneMap(qualitySelected);
@@ -458,7 +469,7 @@ async function qualityToggle(){
 function qualityTick(){
   if(!qualityPlaying||!comparisonDialog?.open)return;
   const position=Math.max(0,qualityPosition+qualityAudio.currentTime-qualityStart);
-  updateGraphPlayheads(position);
+  updateGraphPlayheads(position);qualityFollowPlayhead(position);
   qualityChainWindows(qualityGeneration);
   if(qualityLoopEnabled&&qualityLoopStart!=null&&qualityLoopEnd!=null&&qualityLoopEnd>qualityLoopStart&&position>=qualityLoopEnd){
     qualityStop();qualityPosition=qualityLoopStart;qualityToggle();return;
@@ -496,6 +507,7 @@ function qualityToggleStandby(i){
       qualitySelected=next.find(idx=>comparisonJob.lanes[idx]?.metrics)??next[0];
     }
   }
+  try{const k='groove-standby-'+comparisonJob.id;qualityStandby.size?localStorage.setItem(k,JSON.stringify([...qualityStandby])):localStorage.removeItem(k)}catch{}
   const wasPlaying=qualityPlaying;
   if(wasPlaying&&!qualityLaneSrc[qualitySelected])qualityAttachLane(qualitySelected,qualityGeneration);
   qualityUpdateWinnerUi();
@@ -513,7 +525,7 @@ async function syncQualityWinnerToSession(comparisonId,winner,replaced){
         if(item.qualityState!==comparisonJob.state){item.qualityState=comparisonJob.state;changed=true}
         if(item.qualityProgress!==comparisonJob.progress){item.qualityProgress=comparisonJob.progress;changed=true}
       }
-      if(winner!==undefined&&item.winner!==winner){item.winner=winner;changed=true}
+      if(winner!==undefined&&item.winner!==winner){item.winner=winner;delete item.collected;changed=true;if(!window.__autoSel&&item.winnerAuto){delete item.winnerAuto;delete item.winnerWhy}}
       if(replaced!==undefined&&Boolean(item.replaced)!==Boolean(replaced)){item.replaced=Boolean(replaced);changed=true}
     }
   };
@@ -530,10 +542,10 @@ async function syncQualityWinnerToSession(comparisonId,winner,replaced){
     changed=true;
   }
   const cs=typeof activeSession!=='undefined'?activeSession?.comparisonStates?.[comparisonId]:null;
-  if(cs&&winner!==undefined&&cs.winner!==winner){cs.winner=winner;changed=true}
+  if(cs&&winner!==undefined&&cs.winner!==winner){cs.winner=winner;changed=true;if(!window.__autoSel&&cs.winnerAuto){delete cs.winnerAuto;delete cs.winnerWhy}}
   if(changed){
-    if(typeof drawRuns==='function')drawRuns();
-    if(current&&typeof render==='function')render(current);
+    if(comparisonDialog?.open)qualityTracklistStale=true;
+    else{if(typeof drawRuns==='function')drawRuns();if(current&&typeof render==='function')render(current)}
     if(typeof saveSession==='function')await saveSession();
   }
 }
@@ -554,7 +566,7 @@ function qualityApplyWinnerClasses(){
     if(tag){
       const letter=String.fromCharCode(65+idx);
       const shortName=lane.original?'Original':qualityCleanName(lane.path);
-      tag.textContent=`${isWin?'★ ':''}${letter} · ${shortName}`;
+      tag.textContent=`${isWin?qWinMark()+' ':''}${letter}`;
     }
   }
   qualityMix();
@@ -568,12 +580,15 @@ async function qualitySetWinner(i){
   const letter=String.fromCharCode(65+i);
   const lane=comparisonJob.lanes[i];
   // Optimistic instant UI update (no canvas/spectrogram redraw, no network wait)
-  comparisonJob.winner=next;
+  comparisonJob.winner=next;comparisonJob.winnerAuto=false;comparisonJob.winnerWhy=null;
   if(next!=null){
     comparisonJob.outcome=lane.original?`Winner selected: ${letter} · Original retained`:`Winner selected: ${letter} · ${lane.path.split(/[\\/]/).pop()}`;
   }
-  qualityApplyWinnerClasses();
+  // cheap visual feedback first; heavy rebuilds after the browser paints
+  if(comparisonDialog){for(const tr of comparisonDialog.querySelectorAll('#qualityTableBody tr'))tr.classList.toggle('winner',Number(tr.dataset.copyIndex)===next);for(const c of comparisonDialog.querySelectorAll('.plot-card'))c.classList.toggle('winner',Number(c.dataset.visualLane)===next);for(const w of comparisonDialog.querySelectorAll('.radial-wedge'))w.classList.toggle('winner',Number(w.dataset.copyIndex)===next)}
   const msg=$('qualityMessage');
+  await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));
+  if(comparisonJob?.winner===next)qualityApplyWinnerClasses();
   if(msg)msg.textContent=next!=null?`Selected ${letter} as winner (double-click again to clear).`:'Winner selection cleared.';
 
   const jobId=comparisonJob.id;
@@ -595,6 +610,7 @@ async function qualitySetWinner(i){
   }
 }
 
+function qWinMark(){return comparisonJob?.winnerAuto?'✧':'★'}
 function qualityUpdateWinnerUi(){
   if(!comparisonJob)return;
   const o=$('qualityOutcome');
@@ -605,8 +621,8 @@ function qualityUpdateWinnerUi(){
   const idx=comparisonJob.winner,lane=comparisonJob.lanes[idx];
   if(!lane)return;
   const letter=String.fromCharCode(65+idx);
-  const badge=el('span',`★ Winner: ${letter}`,'q-winner-pill');
-  badge.title=`${letter} — ${lane.path} (Double-click ${letter} to clear)`;
+  const auto=!!comparisonJob.winnerAuto;const badge=el('span',auto?`✧ Winner: ${letter} (auto)`:`★ Winner: ${letter}`,'q-winner-pill'+(auto?' auto':''));
+  badge.title=`${letter} — ${lane.path}${auto&&comparisonJob.winnerWhy?' · '+comparisonJob.winnerWhy:''} (Double-click ${letter} to clear)`;
   slot.append(badge);
   if(idx>0&&comparisonJob.lanes[0]?.original){
     const rep=el('button','Backup & replace','q-btn primary');rep.type='button';
@@ -662,18 +678,20 @@ function qualityBuildRadial(){
       });
     }
     path.addEventListener('contextmenu',e=>{e.preventDefault();qualityToggleStandby(laneIdx)});
+    path.addEventListener('mousedown',e=>{if(e.button===1)e.preventDefault()});path.addEventListener('auxclick',e=>{if(e.button===1){e.preventDefault();qualityMarkMenu(e,laneIdx)}});
 
     const mid=n===1?-Math.PI/2:startOffset+((pos+0.5)*2*Math.PI)/n;
     const [lx,ly]=polar((rOuter+rInner)/2,mid);
     const txt=document.createElementNS(ns,'text');
-    txt.setAttribute('x',lx.toFixed(2));txt.setAttribute('y',(ly-(lane.original||isWinner?3:0)).toFixed(2));
-    txt.setAttribute('class','radial-label');txt.textContent=isWinner?`★${letter}`:letter;
+    txt.setAttribute('x',lx.toFixed(2));txt.setAttribute('y',(ly-(lane.original||isWinner||lane.removed?3:0)).toFixed(2));
+    txt.setAttribute('class','radial-label');txt.textContent=isWinner?`${qWinMark()}${letter}`:letter;
     g.append(path,txt);
+    if(lane.removed&&!lane.original&&!isWinner){g.classList.add('removed');const sub=document.createElementNS(ns,'text');sub.setAttribute('x',lx.toFixed(2));sub.setAttribute('y',(ly+7.5).toFixed(2));sub.setAttribute('class','radial-sub radial-removed');sub.textContent='DEL';g.appendChild(sub)}
     if(lane.original||isWinner){
       const sub=document.createElementNS(ns,'text');
       sub.setAttribute('x',lx.toFixed(2));sub.setAttribute('y',(ly+7.5).toFixed(2));
       sub.setAttribute('class','radial-sub'+(laneIdx===qualitySelected?' for-active':'')+(isWinner?' is-winner':''));
-      sub.dataset.copyIndex=laneIdx;sub.textContent=isWinner?'WIN':'ORIG';
+      sub.dataset.copyIndex=laneIdx;sub.textContent=isWinner?(comparisonJob.winnerAuto?'AUTO':'WIN'):'ORIG';
       g.appendChild(sub);
     }
     svg.appendChild(g);
@@ -702,7 +720,6 @@ function qualityBuildStandby(){
   tray.replaceChildren();
   const parked=[...qualityStandby].filter(i=>i<comparisonJob.lanes.length).sort((a,b)=>a-b);
   if(!parked.length){
-    tray.append(el('span','Right-click wedge → standby','standby-label'));
     return;
   }
   tray.append(el('span','Standby:','standby-label'));
@@ -717,6 +734,7 @@ function qualityBuildStandby(){
   }
 }
 
+let qualityDetailsOpen=null,qualityDetailsHostEl=null;
 function qualityBuildTable(){
   const tbody=$('qualityTableBody');if(!tbody||!comparisonJob)return;
   tbody.replaceChildren();
@@ -726,14 +744,18 @@ function qualityBuildTable(){
     const isWinner=comparisonJob.winner===i;
     tr.className=(i===qualitySelected?'active':'')+(isWinner?' winner':'');
     const firstTd=el('td');
-    firstTd.append(el('span','','copy-dot'),document.createTextNode(String.fromCharCode(65+i)+(lane.original?' · Original':'')));
-    if(isWinner)firstTd.append(el('span','★ Winner','table-winner-badge'));
+    firstTd.append(el('span','','copy-dot'),document.createTextNode(String.fromCharCode(65+i)));
+    const star=el('button',isWinner?qWinMark():'☆','q-win-btn'+(isWinner?' on':''));star.type='button';star.title=isWinner?'Clear winner (W)':'Choose as winner (W)';star.onclick=e=>{e.stopPropagation();if(lane.metrics)qualitySetWinner(i)};star.ondblclick=e=>e.stopPropagation();firstTd.prepend(star);
+    if(isWinner)firstTd.append(el('span',comparisonJob.winnerAuto?'✧ Auto':'★ Winner','table-winner-badge'+(comparisonJob.winnerAuto?' auto':'')));
     tr.append(firstTd);
     const ext=(lane.path.split('.').pop()||'').toUpperCase();
     let kbps=m?.bitrateKbps||(m&&m.bytes&&m.duration>1?Math.round((m.bytes*8)/m.duration/1000):null);
     if(ext==='MP3'&&kbps&&kbps>320)kbps=320;
     const fmt=ext+(kbps?` ${kbps}`:'')+(m&&m.sampleRate&&m.sampleRate!==44100?` ${(m.sampleRate/1000).toFixed(1).replace(/\.0$/,'')}k`:'');
     tr.append(el('td',fmt||'—'));
+    {const td=el('td',m?`${m.bitDepth?m.bitDepth+'-bit':(ext==='FLAC'||ext==='WAV'?'?':'lossy')} / ${(m.sampleRate/1000).toFixed(1).replace(/\.0$/,'')} kHz`:'—');
+     const dup=qualityDuplicateOf(i);if(dup){const t=el('span',dup.text,'q-tag '+dup.cls);t.title=dup.tip;td.append(' ',t)}tr.append(td)}
+    tr.append(el('td',m?.bytes?(m.bytes/1048576).toFixed(1)+' MB':'—'));
     const specTd=el('td');
     if(m){
       const sp=qualityFakeLossless(qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate),lane.path);
@@ -747,17 +769,104 @@ function qualityBuildTable(){
       m?.lufs??'—',
       m?.truePeakDb??'—',
       m?.loudnessRange??'—',
-      m?`${m.rmsDb.toFixed(1)} / ${m.crestDb.toFixed(1)} dB`:'—',
-      a?`${(a.confidence*100).toFixed(1)}% · ${(a.offsetSeconds*1000).toFixed(0)} ms · ${((a.rate-1)*1e6).toFixed(0)} ppm`:'Reference'
+      m?m.crestDb.toFixed(1):'—',
+      a?`${(a.confidence*100).toFixed(0)}% · ${a.offsetSeconds>=0?'+':'−'}${Math.abs(a.offsetSeconds).toFixed(1)} s${Math.round((a.rate-1)*1e6)?` · ${((a.rate-1)*1e6).toFixed(0)} ppm`:''}`:'reference'
     ])tr.append(el('td',text));
+    if(m)tr.children[tr.children.length-2].title=`RMS ${m.rmsDb.toFixed(1)} dB · crest ${m.crestDb.toFixed(1)} dB`;
+    if(a)tr.lastChild.title=`${(a.confidence*100).toFixed(1)}% · ${(a.offsetSeconds*1000).toFixed(0)} ms · ${((a.rate-1)*1e6).toFixed(0)} ppm`;
+    {const notes=el('td',null,'q-notes');
+     const h=m?.spectral?.humObservation&&qualityShortHum(m.spectral.humObservation);if(h&&h.cls==='warn'){const t=el('span',h.text.replace(' tone','').replace(/^(\d+ Hz)$/,'hum $1'),'q-tag warn');t.title=m.spectral.humObservation;notes.append(t,' ')}
+     const floors=comparisonJob.lanes.map(qualityNoiseFloor).filter(v=>v!=null),mine=qualityNoiseFloor(lane);
+     if(mine!=null&&floors.length>1){const d=mine-Math.min(...floors);if(d>=3){const t=el('span',`noisier +${d.toFixed(0)}`,'q-tag '+(d>=6?'bad':'warn'));t.title=`Quiet passages sit ${d.toFixed(1)} dB higher (loudness-matched) than the cleanest copy.`;notes.append(t,' ')}}
+     tr.append(notes)}
+    {const ref=comparisonJob.lanes[0]?.metrics?.duration,dt=tr.children[5];if(m&&ref&&i>0&&dt&&m.duration<ref-10){dt.textContent='';const t=el('span',`${m.duration.toFixed(1)} s · short`,'q-tag bad');t.title=`${(ref-m.duration).toFixed(0)} s shorter than the original: snippet or truncated file.`;dt.append(t)}}
     tr.onclick=()=>{if(lane.metrics)qualitySelectLane(i,true)};
     tr.ondblclick=e=>{e.preventDefault();if(lane.metrics)qualitySetWinner(i)};
     tr.oncontextmenu=e=>{e.preventDefault();qualityToggleStandby(i)};
-    tr.title=`${lane.path} (Click to listen · Double-click for winner · Right-click for standby)`;
+    tr.onmousedown=e=>{if(e.button===1)e.preventDefault()};tr.onauxclick=e=>{if(e.button===1){e.preventDefault();qualityMarkMenu(e,i)}};for(const l of sampleLabels)if(sampleMarks[l].has(lane.path))tr.children[0]?.append(el('span',l,'q-tag bad sample-tag'))
+    if(lane.removed&&i>0){tr.classList.add('removed');const t=el('span','removed','q-tag bad removed-tag');t.title='File deleted from disk (trimmed); metrics kept, cannot be filed as a sample.';tr.children[0]?.append(t)}
+    tr.title=`${lane.removed?'[removed] ':''}${lane.path} (Click to listen · Double-click for winner · Right-click for standby · Middle-click to file as sample (vinyl/hum/other))`;
     tbody.append(tr);
   }
+  qualityBuildSide();
+}
+function qualityBuildSide(){
+  const box=document.getElementById('qualitySide');if(!box||!comparisonJob)return;box.replaceChildren();
+  const i=qualitySelected,lane=comparisonJob.lanes[i],m=lane?.metrics;if(!lane)return;
+  const row=document.querySelector(`#qualityTableBody tr[data-copy-index="${i}"]`),cell=k=>row?.children[k]?.cloneNode(true)?.childNodes||[];
+  const head=el('div',null,'q-side-head');head.append(el('b',String.fromCharCode(65+i)),` · ${row?.children[1]?.textContent||''} · ${row?.children[2]?.firstChild?.textContent||''} · ${row?.children[3]?.textContent||''}`);box.append(head);
+  const dl=el('dl');const add=(k,v)=>{if(v==null||v==='')return;const dd=el('dd');if(typeof v==='string')dd.textContent=v;else dd.append(...v);dd.title=dd.textContent;dl.append(el('dt',k),dd)};
+  if(!m){add('Status','analysis failed');add('File',lane.path);box.append(dl);return}
+  add('Spectrum',[...cell(4)]);add('Match',row?.children[10]?.textContent+(i>0?' vs A':''));
+  add('Loudness',`${m.lufs??'—'} LUFS · TP ${m.truePeakDb??'—'} · LRA ${m.loudnessRange??'—'}`);
+  add('RMS / crest',`${m.rmsDb.toFixed(1)} dB · ${m.crestDb.toFixed(1)}`);
+  add('Stereo',`corr ${m.stereoCorrelation.toFixed(2)} · DC ${(m.channelDc||[]).map(d=>(d*100).toFixed(1)).join('/')}`);
+  const nf=qualityNoiseFloor(lane);if(nf!=null)add('Noise floor',`${nf.toFixed(1)} dB`);
+  if(m.spectral?.humObservation)add('Hum',m.spectral.humObservation);
+  if(m.crackleRate!=null){const c=m.crackleRate;add('Vinyl crackle',`${c<40?'none':c<80?'light':c<150?'clear':'heavy'} · ${Math.round(c)} ticks/min`)}
+  const ev=m.events||[];if(ev.length){const by={};for(const e of ev)by[e.kind]=(by[e.kind]||0)+1;add('Events',Object.entries(by).map(([k,n])=>`${n} ${k}`).join(' · '))}else add('Events','none');
+  const notes=row?.lastElementChild;if(notes?.childNodes.length)add('Notes',[...notes.cloneNode(true).childNodes]);
+  add('File',`${lane.path.split(/[\/]/).pop()} · ${(m.hash||'').slice(0,8)}`);dl.lastChild.title=lane.path;
+  box.append(dl);
 }
 
+function qualityDrawWave(canvas){
+  const env=canvas._env;if(!env||!env.length)return;
+  const dpr=window.devicePixelRatio||1,cw=canvas.clientWidth,ch=canvas.clientHeight;
+  if(!cw||!ch)return;
+  const w=Math.round(cw*dpr),h=Math.round(ch*dpr);
+  if(canvas.width!==w)canvas.width=w;if(canvas.height!==h)canvas.height=h;
+  const ctx=canvas.getContext('2d'),n=env.length,mid=h/2,amp=h*0.45;
+  ctx.fillStyle='#0e1410';ctx.fillRect(0,0,w,h);
+  ctx.strokeStyle='rgba(150,180,155,0.14)';ctx.lineWidth=dpr;ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(w,mid);ctx.stroke();
+  const f0=qualityPan,span=1/qualityZoom,vals=new Float32Array(w+1);
+  for(let x=0;x<=w;x++){
+    const a=(f0+span*x/w)*n,b=(f0+span*(x+1)/w)*n;
+    if(b-a>=1){let v=0;for(let j=Math.floor(a),e=Math.min(n,Math.ceil(b));j<e;j++)if(env[j]>v)v=env[j];vals[x]=v;}
+    else{const p=Math.max(0,Math.min(n-1,a-0.5)),i=Math.floor(p),t=p-i;vals[x]=env[i]*(1-t)+env[Math.min(n-1,i+1)]*t;}
+  }
+  ctx.fillStyle='#c7ed92';ctx.beginPath();ctx.moveTo(0,mid-vals[0]*amp);
+  for(let x=1;x<=w;x++)ctx.lineTo(x,mid-vals[x]*amp);
+  for(let x=w;x>=0;x--)ctx.lineTo(x,mid+vals[x]*amp);
+  ctx.closePath();ctx.fill();
+  const fs=Math.round(9*dpr);ctx.font=`${fs}px ui-monospace,Consolas,monospace`;ctx.textBaseline='middle';
+  ctx.strokeStyle='rgba(150,180,155,0.18)';ctx.lineWidth=dpr;
+  for(const db of [0,-6,-12,-20]){
+    const v=Math.pow(10,db/20);
+    for(const y of db===0?[mid-v*amp,mid+v*amp]:[mid-v*amp,mid+v*amp]){ctx.setLineDash([2*dpr,4*dpr]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+    ctx.setLineDash([]);if(ch<160)continue;ctx.fillStyle='rgba(10,15,12,.75)';const t=`${db}`;const tw=ctx.measureText(t).width;
+    const y=mid-v*amp;ctx.fillRect(2*dpr,y-fs/2,tw+4*dpr,fs);ctx.fillStyle='#9eb5a2';ctx.fillText(t,4*dpr,y);
+  }
+  if(ch>=160){ctx.fillStyle='#9eb5a2';ctx.fillText('dB',4*dpr,mid);}
+  const dur=canvas._dur||0;
+  if(dur>0){
+    const t0=f0*dur,t1=(f0+span)*dur,vis=t1-t0;
+    const steps=[0.01,0.02,0.05,0.1,0.2,0.5,1,2,5,10,15,30,60,120];
+    let st=steps.find(x=>vis/x<=Math.max(2,cw/90))||300;
+    ctx.textBaseline='bottom';ctx.strokeStyle='rgba(158,181,162,.6)';
+    for(let t=Math.ceil(t0/st)*st;t<=t1;t+=st){
+      const x=(t-t0)/vis*w;ctx.beginPath();ctx.moveTo(x,h);ctx.lineTo(x,h-4*dpr);ctx.stroke();
+      const mm=Math.floor(t/60),ss=t-mm*60;
+      const lab=st<1?`${mm}:${ss.toFixed(st<0.1?2:1).padStart(st<0.1?5:4,'0')}`:`${mm}:${String(Math.round(ss)).padStart(2,'0')}`;
+      ctx.fillStyle='#9eb5a2';ctx.fillText(lab,x+2*dpr,h-1*dpr);
+    }
+  }
+}
+let qualityFollow=(()=>{try{return localStorage.getItem('gs.qualityFollow')==='1'}catch{return false}})();
+// while zoomed in, pages the view along so the playhead stays visible
+function qualityFollowPlayhead(position){
+  if(!qualityFollow||qualityZoom<=1)return;const d=qualityRefDuration();if(!(d>0))return;
+  const f=position/d,span=1/qualityZoom;
+  if(f<qualityPan||f>qualityPan+span*.92){qualityPan=f-span*.08;qualityApplyZoom()}
+}
+function qualityFollowButton(){
+  const b=el('button','⇥ Follow','q-zoom-badge q-follow');b.type='button';b.title='Keep the playhead in view while zoomed in';
+  b.classList.toggle('on',qualityFollow);
+  b.onclick=()=>{qualityFollow=!qualityFollow;try{localStorage.setItem('gs.qualityFollow',qualityFollow?'1':'0')}catch{}
+    for(const x of comparisonDialog?.querySelectorAll('.q-follow')||[])x.classList.toggle('on',qualityFollow);
+    if(qualityFollow&&!qualityPlaying)qualityFollowPlayhead(qualityPosition)};
+  return b;
+}
 function qualityApplyZoom(){
   if(!comparisonDialog)return;
   const maxPan=Math.max(0,1-1/qualityZoom);
@@ -768,6 +877,10 @@ function qualityApplyZoom(){
     inner.style.width=widthPct;
     inner.style.transform=`translateX(${shiftPct})`;
   }
+  for(const c of comparisonDialog.querySelectorAll('canvas.quality-wave')){
+    c.style.position='relative';c.style.left=(qualityPan*100).toFixed(4)+'%';c.style.width=(100/qualityZoom).toFixed(4)+'%';
+    qualityDrawWave(c);
+  }
   const badge=$('qualityZoomBadge');
   if(badge){
     badge.hidden=qualityZoom<=1.01;
@@ -775,8 +888,43 @@ function qualityApplyZoom(){
   }
 }
 
+let qualityFullPlot=null;
+function qualityPlaceFull(){qualityPlaceFullCore();if(comparisonDialog)for(const c of comparisonDialog.querySelectorAll('canvas.quality-wave'))qualityDrawWave(c)}
+function qualityPlaceFullCore(){
+  if(!comparisonDialog)return;
+  for(const c of comparisonDialog.querySelectorAll('.plot-card.is-full')){c.classList.remove('is-full');c.style.cssText=''}
+  if(!qualityFullPlot)return;
+  const kinds=qualityFullPlot.kind?[qualityFullPlot.kind]:['wave','spec'];
+  const cards=kinds.map(k=>comparisonDialog.querySelector(`.plot-card[data-visual-lane="${qualityFullPlot.lane}"][data-visual-kind="${k}"]`));
+  const body=comparisonDialog.querySelector('.q-body'),pane=comparisonDialog.querySelector('.q-right');
+  if(cards.some(c=>!c)||!body){qualityFullPlot=null;return}
+  const b=body.getBoundingClientRect(),p=pane?pane.getBoundingClientRect():b;
+  const top=Math.max(b.top,p.top),bottom=Math.min(Math.max(b.bottom,p.bottom),window.innerHeight);
+  const gap=cards.length>1?6:0,w=(b.width-gap)/cards.length;
+  cards.forEach((card,n)=>{card.classList.add('is-full');
+    Object.assign(card.style,{top:top+'px',left:(b.left+n*(w+gap))+'px',width:w+'px',height:Math.max(120,bottom-top)+'px'})});
+}
+// full-screen levels: none → both panes (when the two-pane toggle is on) → one pane; Esc and double-click go one level down
+function qualityToggleFull(card){
+  const lane=Number(card.dataset.visualLane),kind=card.dataset.visualKind;
+  if(!qualityFullPlot)qualityFullPlot=qualityBothPanes?{lane,kind:null}:{lane,kind};
+  else if(!qualityFullPlot.kind)qualityFullPlot={lane,kind,fromBoth:true};
+  else qualityFullDown();
+  qualityPlaceFull();
+}
+function qualityFullDown(){qualityFullPlot=qualityFullPlot?.kind&&qualityFullPlot.fromBoth?{lane:qualityFullPlot.lane,kind:null}:null}
+let qualityBothPanes=(()=>{try{return localStorage.getItem('gs.qualityBothPanes')==='1'}catch{return false}})();
+function qualityPanesButton(){
+  const b=el('button','◫','q-zoom-badge q-panes');b.type='button';b.title='Double-click opens waveform and spectrogram full screen together';
+  b.classList.toggle('on',qualityBothPanes);
+  b.onclick=()=>{qualityBothPanes=!qualityBothPanes;try{localStorage.setItem('gs.qualityBothPanes',qualityBothPanes?'1':'0')}catch{}b.classList.toggle('on',qualityBothPanes)};
+  return b;
+}
+window.addEventListener('resize',()=>qualityPlaceFull());
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&qualityFullPlot&&comparisonDialog?.open){e.preventDefault();e.stopImmediatePropagation();qualityFullDown();qualityPlaceFull()}},true);
+document.addEventListener('close',e=>{if(e.target===comparisonDialog){qualityFullPlot=null}},true);
 function qualityHandlePlotWheel(e){
-  if(e.ctrlKey){
+  if(!e.shiftKey&&Math.abs(e.deltaY)>=Math.abs(e.deltaX)){
     e.preventDefault();e.stopPropagation();
     const rect=e.currentTarget.getBoundingClientRect();
     const u=Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));
@@ -807,7 +955,7 @@ function qualityBuildVisuals(){
     const letter=String.fromCharCode(65+i);
     const isWinner=comparisonJob.winner===i;
     const shortName=lane.original?'Original':qualityCleanName(lane.path);
-    const tagPrefix=isWinner?`★ ${letter}`:letter;
+    const tagPrefix=isWinner?`${qWinMark()} ${letter}`:letter;
 
     const bindPlotPointer=(targetEl,isSpec,innerEl)=>{
       if(!m)return;
@@ -820,7 +968,7 @@ function qualityBuildVisuals(){
         const rate=trusted?map.rate:1,offset=(trusted?map.offsetSeconds:0)+lane.offsetMs/1000;
         return Math.max(0,Math.min(qualityRefDuration(),(fraction*m.duration-offset)/rate));
       };
-      let down=false,dragging=false,startX=0,startPos=0;
+      let down=false,dragging=false,startX=0,startPos=0,clickTimer=0,lastUp=0;
       targetEl.addEventListener('pointerdown',event=>{
         if(event.button!==0)return;
         event.preventDefault();
@@ -847,18 +995,27 @@ function qualityBuildVisuals(){
           const a=Math.min(startPos,endPos),b=Math.max(startPos,endPos);
           if(b-a>=0.15){
             qualityLoopStart=a;qualityLoopEnd=b;qualityLoopEnabled=true;
+            const was=qualityPlaying;
             qualitySelectLane(i,false);
             qualityStop();qualityPosition=a;
             updateGraphPlayheads(qualityPosition);
-            qualityToggle();
+            if(was)qualityToggle();
             return;
           }
           qualityLoopStart=null;qualityLoopEnd=null;qualityLoopEnabled=false;
         }
-        qualitySelectLane(i,false);
-        qualityStop();qualityPosition=startPos;
-        updateGraphPlayheads(qualityPosition);
-        qualityToggle();
+        clearTimeout(clickTimer);
+        const now=performance.now();
+        if(now-lastUp<350){lastUp=0;return}
+        lastUp=now;
+        const pos=startPos;
+        clickTimer=setTimeout(()=>{
+          const was=qualityPlaying;
+          qualitySelectLane(i,false);
+          qualityStop();qualityPosition=pos;
+          updateGraphPlayheads(qualityPosition);
+          if(was)qualityToggle();
+        },300);
       };
       targetEl.addEventListener('pointerup',finish);
       targetEl.addEventListener('pointercancel',()=>{down=false;dragging=false});
@@ -868,19 +1025,11 @@ function qualityBuildVisuals(){
     // Left column: Waveform
     const waveCard=el('div',null,'plot-card'+(i===qualitySelected?' active':'')+(isWinner?' winner':''));
     waveCard.dataset.visualLane=i;waveCard.dataset.visualKind='wave';
-    waveCard.append(el('span',`${tagPrefix} · ${shortName}`,'plot-tag'));
+    waveCard.append(el('span',tagPrefix,'plot-tag'));
     const waveInner=el('div',null,'plot-inner');
     if(m){
       const canvas=el('canvas');canvas.width=1800;canvas.height=80;canvas.className='quality-wave';
-      const ctx=canvas.getContext('2d');
-      ctx.fillStyle='#0e1410';ctx.fillRect(0,0,1800,80);
-      ctx.strokeStyle='rgba(150,180,155,0.14)';ctx.beginPath();ctx.moveTo(0,40);ctx.lineTo(1800,40);ctx.stroke();
-      ctx.strokeStyle='#c7ed92';
-      for(let x=0;x<1800;x++){
-        const start=Math.floor(x*m.envelope.length/1800),end=Math.max(start+1,Math.floor((x+1)*m.envelope.length/1800));
-        let v=0;for(let j=start;j<Math.min(end,m.envelope.length);j++)v=Math.max(v,m.envelope[j]);
-        ctx.beginPath();ctx.moveTo(x+0.5,40-v*36);ctx.lineTo(x+0.5,40+v*36);ctx.stroke();
-      }
+      canvas._env=m.envelope;canvas._dur=m.duration;
       bindPlotPointer(canvas,false,waveInner);
       waveInner.append(canvas);
     }else waveInner.append(el('p',lane.error||'Analysis unavailable','small plot-empty'));
@@ -888,14 +1037,14 @@ function qualityBuildVisuals(){
     const wHead=el('span','','plot-playhead');
     waveInner.append(wLoop,wHead);
     waveCard.append(waveInner);
-    waveCard.addEventListener('wheel',qualityHandlePlotWheel,{passive:false});
+    waveCard.addEventListener('wheel',qualityHandlePlotWheel,{passive:false});waveCard.addEventListener('dblclick',e=>{e.preventDefault();qualityToggleFull(waveCard)});
     waveCard.onmouseenter=()=>{if(m&&$('qualityHoverSwitch')?.checked&&qualityPlaying&&!qualityLoading&&qualitySelected!==i)qualitySelectLane(i,false)};
     waveCol.append(waveCard);
 
     // Right column: Spectrogram
     const specCard=el('div',null,'plot-card'+(i===qualitySelected?' active':'')+(isWinner?' winner':''));
     specCard.dataset.visualLane=i;specCard.dataset.visualKind='spec';
-    specCard.append(el('span',`${tagPrefix} · ${shortName}`,'plot-tag'));
+    specCard.append(el('span',tagPrefix,'plot-tag'));
     const specInner=el('div',null,'plot-inner');
     if(m){
       const img=el('img');img.alt='Full-track per-channel spectrogram, 0–24 kHz, 0 to -100 dBFS';img.className='quality-spectrum';img.draggable=false;
@@ -916,10 +1065,15 @@ function qualityBuildVisuals(){
     const sLoop=el('span','','plot-loop-band');sLoop.hidden=true;
     const sHead=el('span','','plot-playhead');
     specInner.append(sLoop,sHead);
+    if(m){
+      const sp=qualityFakeLossless(qualityShortSpectrum(m.spectrumVerdict,m.spectral,m.sampleRate),lane.path);
+      const k=/~(\d+(?:\.\d+)?)\s*kHz/.exec(sp?.text||'');
+      if(k){const f=Number(k[1]);for(const half of [0,50]){const ln=el('span','','spec-cutoff');ln.style.top=(half+(1-f/Math.min(24,(m.sampleRate||48000)/2000))*50).toFixed(3)+'%';ln.dataset.khz=`~${k[1]} kHz`;specInner.append(ln)}}
+    }
     specCard.append(specInner);
-    const maxKhz=Math.min(24,Math.round((m?.sampleRate||48000)/2000));
+    const maxKhz=Math.min(24,(m?.sampleRate||48000)/2000);
     const axis=el('div',null,'spec-axis');
-    axis.append(el('span',`${maxKhz}k`),el('span','16k'),el('span','0k'),el('span','16k'),el('span','0k'));
+    const nyq=Math.min(24,(m?.sampleRate||48000)/2000);axis.classList.add('abs');for(const half of [0,50])for(const k of [16,8]){const t=el("span",`${k}k`);t.style.top=(half+(1-k/nyq)*50)+'%';axis.append(t)}
     const freqBadge=el('span','','spec-freq-badge');freqBadge.hidden=true;
     specCard.append(axis,freqBadge);
     specCard.addEventListener('mousemove',e=>{
@@ -934,14 +1088,16 @@ function qualityBuildVisuals(){
       freqBadge.hidden=false;
     });
     specCard.addEventListener('mouseleave',()=>{freqBadge.hidden=true});
-    specCard.addEventListener('wheel',qualityHandlePlotWheel,{passive:false});
+    specCard.addEventListener('wheel',qualityHandlePlotWheel,{passive:false});specCard.addEventListener('dblclick',e=>{e.preventDefault();qualityToggleFull(specCard)});
     specCard.onmouseenter=()=>{if(m&&$('qualityHoverSwitch')?.checked&&qualityPlaying&&!qualityLoading&&qualitySelected!==i)qualitySelectLane(i,false)};
     specCol.append(specCard);
   }
-  qualityApplyZoom();
+  qualityApplyZoom();qualityPlaceFull();
 }
 
-function qualityFakeLossless(sp,path){const k=/~(\d+(?:\.\d+)?)\s*kHz/.exec(sp?.text||'');if(k&&Number(k[1])<19&&/\.(flac|wav|aiff?|alac|ape|wv|m4a)$/i.test(path||'')&&!/\.m4a$/i.test(path||''))return{text:`Fake lossless? ~${k[1]} kHz`,cls:'warn',tip:`Lossless file with a ~${k[1]} kHz cutoff: probably converted from a lossy MP3/AAC source.
+// Loudness-matched quiet-passage level: higher means more noise under the music.
+function qualityNoiseFloor(lane){const m=lane?.metrics;if(!m||m.lufs==null)return null;const n=(m.notes||[]).find(x=>/quietest/i.test(x));const k=n&&/(-?\d+[.,]\d+)\s*dBFS/i.exec(n);return k?Number(k[1].replace(',','.'))-m.lufs:null}
+function qualityFakeLossless(sp,path){const k=/~(\d+(?:\.\d+)?)\s*kHz/.exec(sp?.text||'');if(k&&Number(k[1])<19&&/\.(flac|wav|aiff?|alac|ape|wv|m4a)$/i.test(path||'')&&!/\.m4a$/i.test(path||''))return{text:`~${k[1]} kHz`,cls:'warn',tip:`Lossless file with a ~${k[1]} kHz cutoff: probably converted from a lossy MP3/AAC source.
 `+(sp.tip||'')};return sp}
 function qualityShortSpectrum(verdict,spectral,sampleRate){
   const bands=spectral?.bandDensityDb;
@@ -960,12 +1116,15 @@ function qualityShortSpectrum(verdict,spectral,sampleRate){
       const drop=bands[k-1]-bands[k];
       if(bands[k-1]>-45&&drop>=14)return{text:`Cutoff ~${k} kHz`,cls:k<=19?'warn':'muted',tip:baseTip};
     }
+    let bk=0,bd=0;for(let k=14;k<Math.min(22,bands.length);k++){const d=bands[k-1]-bands[k];if(bands[k-1]>-75&&d>bd){bd=d;bk=k}}
+    const ch=spectral?.cutoffHz;const near=ch&&Math.abs(ch/1000-bk)<=1.5?(ch/1000).toFixed(1).replace(/\.0$/,''):bk;
+    if(bd>=10)return{text:`~${near} kHz`,cls:bk<=19?'warn':'muted',tip:baseTip};
     let top=0;
-    for(let k=bands.length-1;k>=1;k--)if(bands[k]>-55){top=k;break}
+    for(let k=bands.length-1;k>=1;k--)if(bands[k]>-85){top=k;break} // content edge, not loudness: dark masters roll off gently but still reach ~19 kHz
     if(top>0){
       const nyq=Math.round((sampleRate||44100)/2000);
       if(top>=Math.min(20,nyq-1))return{text:`${top}+ kHz`,cls:'good',tip:baseTip};
-      return{text:`~${top} kHz`,cls:top<=16?'warn':'muted',tip:baseTip};
+      return{text:`~${top+1} kHz`,cls:top<=16?'warn':'muted',tip:baseTip};
     }
   }
   if(!verdict)return{text:'—',cls:'muted',tip:''};
@@ -982,7 +1141,7 @@ function qualityShortHum(obs){
 }
 
 function qualityBuildDetails(){
-  const host=$('qualityDetailsHost');if(!host||!comparisonJob)return;
+  const host=qualityDetailsHostEl;if(!host||!comparisonJob)return;if(qualityDetailsOpen==null){host.replaceChildren();return}
   host.replaceChildren();
   const active=qualityActiveIndices();
   const panel=el('div',null,'q-details-panel');
@@ -1010,7 +1169,7 @@ function qualityBuildDetails(){
     const ext=(lane.path.split('.').pop()||'').toUpperCase();
     const th=el('th',null,'col-copy'+(i===qualitySelected?' is-active':'')+(isWin?' is-winner':''));
     th.dataset.matrixLane=i;th.title=lane.path;
-    th.append(document.createTextNode(`${isWin?'★ ':''}${letter}${lane.original?' · Orig':''} `),el('span',ext?`· ${ext}`:'','col-ext'));
+    th.append(document.createTextNode(`${isWin?qWinMark()+' ':''}${letter}${lane.original?' · Orig':''} `),el('span',ext?`· ${ext}`:'','col-ext'));
     th.onclick=()=>{if(lane.metrics)qualitySelectLane(i)};
     th.ondblclick=e=>{e.preventDefault();if(lane.metrics)qualitySetWinner(i)};
     hr.append(th);
@@ -1085,6 +1244,8 @@ function qualityBuildDetails(){
       const match=note&&/(-?\d+[.,]\d+\s*dBFS)/i.exec(note);
       td.textContent=match?match[1]:'—';
       if(note)td.title=note;
+      const floors=(comparisonJob?.lanes||[]).map(qualityNoiseFloor).filter(v=>v!=null),mine=qualityNoiseFloor(lane);
+      if(mine!=null&&floors.length>1){const d=mine-Math.min(...floors);if(d>=3){const t=el('span',`Noisier +${d.toFixed(1)} dB`,'q-tag '+(d>=6?'bad':'warn'));t.style.marginLeft='6px';t.title=`Quiet passages sit ${d.toFixed(1)} dB higher (loudness-matched) than the cleanest copy: audible hiss/noise floor likely.`;td.append(t)}}
     });
     addRow('Issues / regions','Grouped counts — click a chip to inspect timestamps and loop',(td,lane,i)=>{
       const m=lane.metrics;if(!m){td.textContent='—';return}
@@ -1128,7 +1289,7 @@ function qualityBuildDetails(){
       rowBox.append(note,saveBtn);
       td.append(rowBox);
     });
-    addRow('Replace original','Verified backup + optional tag/artwork preservation',(td,lane,i)=>{
+    if(comparisonJob.lanes.some(l=>l.original))addRow('Replace original','Verified backup + optional tag/artwork preservation',(td,lane,i)=>{
       if(!lane.metrics){td.textContent='—';return}
       if(lane.original||!comparisonJob.lanes[0]?.original){td.append(el('span',lane.original?'Original file':'No linked original','q-tag muted'));return}
       const rowBox=el('div',null,'q-nudge-row');
@@ -1226,6 +1387,7 @@ function qualityRebuildInteractive(){
   qualityBuildStandby();
   qualityBuildTable();
   qualityBuildVisuals();
+  if(qualityZoom>1)qualityApplyZoom();
   qualityBuildDetails();
   updateGraphPlayheads(qualityPlaying&&qualityAudio?Math.max(0,qualityPosition+qualityAudio.currentTime-qualityStart):qualityPosition);
 }
@@ -1233,8 +1395,8 @@ function qualityRebuildInteractive(){
 async function renderQuality(job){
   qualityGeneration++;qualityStop();qualityBuffers=[];qualityLoadedLanes=[];qualityWindows=[];qualityLoad=[];qualityWinFetch.clear();
   qualityPosition=0;qualitySelected=Math.max(0,job.lanes.findIndex(l=>l.metrics));
-  qualityStandby.clear();qualityLoopStart=null;qualityLoopEnd=null;qualityLoopEnabled=false;
-  qualityDetailsTab='matrix';qualityOpenEventKey=null;qualityZoom=1;qualityPan=0;
+  qualityStandby.clear();try{for(const i of JSON.parse(localStorage.getItem('groove-standby-'+job.id)||'[]'))if(Number.isInteger(i)&&i<job.lanes.length)qualityStandby.add(i)}catch{}if(qualityStandby.size>=job.lanes.length)qualityStandby.clear();if(qualityStandby.has(qualitySelected))qualitySelected=job.lanes.findIndex((l,i)=>l.metrics&&!qualityStandby.has(i));if(qualitySelected<0)qualitySelected=0;qualityLoopStart=null;qualityLoopEnd=null;qualityLoopEnabled=false;
+  qualityDetailsTab='matrix';qualityOpenEventKey=null;qualityFullPlot=null;if(qualityDetailsOpen!=null&&comparisonJob?.id!==job.id)qualityDetailsOpen=null;qualityZoom=1;qualityPan=0;
   for(const url of qualityUrls)URL.revokeObjectURL(url);
   qualityUrls=[];qualitySpectrumUrls=[];
   comparisonJob=job;
@@ -1294,7 +1456,9 @@ async function renderQuality(job){
     '<path d="M3.5 2.5l9 5.2-4.1 1.1-1.5 4.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
     null
   );
-  radialStage.append(svg,matchedIcon,hoverIcon);
+  const nextBtn=el('button','○ ⏵','radial-next icon-next');nextBtn.type='button';nextBtn.title='Next unresolved track — no winner yet (N)';nextBtn.onclick=()=>qualityGoNext(false);if(!qualityNextReview(false)){nextBtn.classList.add('muted');nextBtn.title='No more tracks to review'}
+  const nextResBtn=el('button','⏵','radial-next icon-next');nextResBtn.type='button';nextResBtn.title='Next track with candidates (Shift+N)';nextResBtn.onclick=()=>qualityGoNext(true);if(!qualityNextReview(true)){nextResBtn.classList.add('muted');nextResBtn.title='No other tracks with candidates'}
+  const nextWrap=el('span',null,'next-wrap');nextWrap.append(nextBtn,nextResBtn);radialStage.append(svg,matchedIcon,hoverIcon,nextWrap);
 
   const standbyTray=el('div',null,'radial-standby');standbyTray.id='qualityStandbyTray';
   radialWrap.append(radialStage,standbyTray);
@@ -1373,18 +1537,29 @@ async function renderQuality(job){
 
   const tableScroll=el('div',null,'table-scroll');
   const table=el('table',null,'q-table'),thead=el('thead'),head=el('tr');
-  for(const label of ['Copy','Format','Spectrum','Duration','LUFS','True peak','LRA','RMS / crest','Match / timing'])head.append(el('th',label));
+  for(const label of ['Copy','Fmt','Bits / rate','Size','Spectrum','Dur','LUFS','TP','LRA','Crest','Match','Notes'])head.append(el('th',label));
   thead.append(head);
   const tbody=el('tbody');tbody.id='qualityTableBody';
   table.append(thead,tbody);
   tableScroll.append(table);
 
-  deckRight.append(playbar,tableScroll);
-  deck.append(radialWrap,deckRight);
-  comparisonDialog.append(deck);
-
   const message=el('p','','small q-message');message.id='qualityMessage';
-  comparisonDialog.append(message);
+  // Two-column layout: left = title, player, controls, wheel, winner; right = list + graphs
+  const topbar=comparisonDialog.querySelector('.q-topbar');
+  const left=el('div',null,'q-left');
+  
+  playbar.append(chips);left.append(playbar);
+  const apLbl=makeRadialIcon('qualityAutoplayIcon','',qualityAutoplayOn(),'Autoplay when a comparison opens','<path d="M5 3.5v9l7-4.5z" fill="currentColor"/>',()=>{try{localStorage.setItem('qualityAutoplay',$('qualityAutoplayIcon').checked?'1':'0')}catch{}});
+  const ctl=el('div',null,'q-ctl'),ctlL=el('span',null,'q-ctl-side'),ctlR=el('span',null,'q-ctl-side right');
+  ctlL.append(apLbl,matchedIcon);ctlR.append(hoverIcon);ctl.append(ctlL,nextWrap,ctlR);
+  left.append(ctl,radialWrap);
+  const win=el('div',null,'q-left-win');
+  if(topbar){for(const n of [...topbar.querySelectorAll('#qualityWinnerSlot,.q-btn:not(.q-close-btn)')])win.append(n);const o=topbar.querySelector('#qualityOutcome');if(o){o.hidden=true;win.append(o)}const c=topbar.querySelector('.q-close-btn');if(c){c.classList.add('q-left-close');win.append(c)}topbar.remove()}
+  const side=el('div',null,'q-side');side.id='qualitySide';left.append(side,win);
+  const right=el('div',null,'q-right');
+  right.append(tableScroll,message);
+  deck.append(left,right);
+  comparisonDialog.append(deck);
 
   // Scrollable body: Dual-column visual stacks + per-lane details
   const qBody=el('div',null,'q-body');
@@ -1393,21 +1568,21 @@ async function renderQuality(job){
   const waveHead=el('div',null,'visual-col-head');
   const zoomBadge=el('button','','q-zoom-badge');zoomBadge.type='button';zoomBadge.id='qualityZoomBadge';zoomBadge.hidden=true;
   zoomBadge.title='Reset zoom to 1×';zoomBadge.onclick=()=>{qualityZoom=1;qualityPan=0;qualityApplyZoom()};
-  waveHead.append(el('span','Waveforms'),zoomBadge,el('small','Ctrl+wheel zoom · Shift+wheel pan'));
+  waveHead.append(el('span','Waveforms'),zoomBadge,qualityFollowButton(),qualityPanesButton(),Object.assign(el('small','?','q-help'),{title:'Wheel zoom · Shift+wheel pan · double-click full screen · Esc back'}));
   const waveCol=el('div',null,'visual-col');waveCol.id='qualityWaveCol';
   waveColWrap.append(waveHead,waveCol);
 
   const specColWrap=el('div',null,'visual-col');
-  const specHead=el('div',null,'visual-col-head');specHead.append(el('span','Spectrograms (0–24 kHz)'),el('small','Aligned per copy'));
+  const specHead=el('div',null,'visual-col-head');specHead.append(el('span','Spectrograms (0–24 kHz)'));
   const specCol=el('div',null,'visual-col');specCol.id='qualitySpecCol';
   specColWrap.append(specHead,specCol);
 
   visualCols.append(waveColWrap,specColWrap);
+  if(window.ResizeObserver){let t=0;const ro=new ResizeObserver(()=>{clearTimeout(t);t=setTimeout(()=>{for(const c of visualCols.querySelectorAll('canvas.quality-wave'))qualityDrawWave(c)},60)});ro.observe(visualCols)}
   qBody.append(visualCols);
 
-  const detailsHost=el('div',null,'q-details-host');detailsHost.id='qualityDetailsHost';
-  qBody.append(detailsHost);
-  comparisonDialog.append(qBody);
+  const detailsHost=el('div',null,'q-details-host');detailsHost.id='qualityDetailsHost';qualityDetailsHostEl=detailsHost;
+  right.append(qBody);
 
   qualityUpdateWinnerUi();
   qualityRebuildInteractive();
@@ -1560,7 +1735,27 @@ function updateGraphPlayheads(position){
       if(hasRange&&qualityLoopEnabled){
         const sPct=toPct(qualityLoopStart*rate+offset),ePct=toPct(qualityLoopEnd*rate+offset);
         band.hidden=false;band.style.left=sPct+'%';band.style.width=Math.max(0,ePct-sPct)+'%';
-      }else band.hidden=true;
+      }else if(pendingEnd){band.hidden=false;band.style.left=toPct(qualityLoopStart*rate+offset)+'%';band.style.width='2px'}
+      else band.hidden=true;
     }
   }
 }
+function qualityRevealCurrent(){
+  const results=document.getElementById('results');if(!results||!qualityFromKey)return;
+  for(const x of results.querySelectorAll('.recording.cmp-current'))if(x.dataset.detailKey!==qualityFromKey)x.classList.remove('cmp-current');
+  const card=[...results.querySelectorAll('details[data-detail-key]')].find(x=>x.dataset.detailKey===qualityFromKey);
+  if(!card)return;card.classList.add('cmp-current');
+  const head=card.querySelector('summary')||card;const r=head.getBoundingClientRect();
+  const sc=(()=>{for(let p=card.parentElement;p;p=p.parentElement){const s=getComputedStyle(p);if(/(auto|scroll)/.test(s.overflowY)&&p.scrollHeight>p.clientHeight)return p}return null})();
+  const top=sc?sc.getBoundingClientRect().top:0,bottom=sc?sc.getBoundingClientRect().bottom:innerHeight;
+  if(r.top<top+40||r.bottom>bottom-40)head.scrollIntoView({block:'center'});
+}
+{let t=0;const obs=new MutationObserver(()=>{clearTimeout(t);t=setTimeout(qualityRevealCurrent,30)});const go=()=>{const r=document.getElementById('results');if(r)obs.observe(r,{childList:true})};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();}
+
+const sampleLabels=['vinyl','hum','other'],sampleMarks={vinyl:new Set(),hum:new Set(),other:new Set()};
+for(const l of sampleLabels)authorizedFetch('/api/labels/'+l,{headers:{'X-Groove-Token':token}}).then(r=>r.ok?r.json():[]).then(a=>{for(const p of a)sampleMarks[l].add(p);if(a.length&&comparisonJob)renderQuality(comparisonJob)}).catch(()=>{});
+function qualityMarkMenu(e,i){const lane=comparisonJob?.lanes?.[i];if(!lane)return;document.getElementById('sampleMenu')?.remove();const m=document.createElement('div');m.id='sampleMenu';m.className='sample-menu';m.style.left=e.clientX+'px';m.style.top=e.clientY+'px';
+  const h=document.createElement('div');h.className='sample-menu-head';h.textContent=`File ${String.fromCharCode(65+i)} into samples`;m.append(h);
+  for(const l of sampleLabels){const b=document.createElement('button');const on=sampleMarks[l].has(lane.path);b.textContent=(on?'✓ ':'')+l;b.onclick=()=>{m.remove();qualitySetSample(i,l,!on)};m.append(b)}
+  (comparisonDialog?.open?comparisonDialog:document.body).append(m);setTimeout(()=>document.addEventListener('pointerdown',ev=>{if(!m.contains(ev.target))m.remove()},{once:true}),0)}
+async function qualitySetSample(i,label,on){const lane=comparisonJob?.lanes?.[i];if(!lane)return;try{const r=await responseJson(await authorizedFetch('/api/labels/'+label,{method:'POST',headers:{'Content-Type':'application/json','X-Groove-Token':token},body:JSON.stringify({path:lane.path,on})}));if(r.on)sampleMarks[label].add(lane.path);else sampleMarks[label].delete(lane.path);const m=$('qualityMessage');if(m)m.textContent=`${String.fromCharCode(65+i)} ${r.on?'copied to samples/'+label:'removed from samples/'+label} (${r.count} there).`;renderQuality(comparisonJob)}catch(e){alert('Sample filing failed: '+e.message)}}
