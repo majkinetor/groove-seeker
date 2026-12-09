@@ -50,18 +50,22 @@ Click on the candidate compairsion icon to see Quality window where you can do s
 | Fingerprint | whole-track similarity to the original              |
 | Alignment   | offset and speed difference to the original         |
 
-The player keeps all copies in time and at matched loudness. Keys 1–4 switch copies, Space plays and pauses, and issue buttons loop the spot they found. Copies deleted after analysis are marked **removed**.
+The player keeps all copies in time and at matched loudness. Keys 1–4 and mouse hovering over candidate letter/waveform/spectogram switch copies in real time while playing, Space plays and pauses, and issue buttons loop the spot they found. Copies deleted after analysis are marked **removed**.
+
+1. Select **winner** by double clicking its letter in the circle
+2. Remove it from circle using right click action (puts it on a standby so you can decide to restore it later)
+3. Use rclick on graph/progress to mark start and end of the loop
+4. Double click the graph to maximize it
 
 See [behavior and limits](docs/architecture/quality-workflow.md).
 
+### Samples
+
+Middle-click a candidate letter to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it. The feture is used to collect audio for later analytics that can influence the quality measurement algorythms. This is not automtic - the point is to have a collection of defects for later analysis by AI so algorythm parameters can be tweaked for better overall experience and avoiding non-useful or false postive metrics. 
+
 ## Replacement
 
-**Use this copy — backup & replace** puts a copy in place of the original. Tags and artwork can be carried over, a verified backup goes to `.groove-backups` beside the original, and **Undo** restores the exact original bytes. Automatic replacement is off by default and only accepts clear lossy-to-lossless upgrades.
-
-## Samples
-
-Middle-click a copy to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it. The feture is used to collect audio for later analytics that can influence the quality measurement algorythms. This is not automtic - the point is to have a collection of defects for later analysis by AI so algorythm parameters can be tweaked for better overall experience and avoiding non-useful or false postive metrics. 
-
+**Use this copy — backup & replace** puts a copy in place of the original. Do this for entire tracklist with single Replace/Collect action. Tags and artwork can be carried over, a verified backup goes to session's `backups` folder, and **Undo** restores the exact original. 
 
 ## Settings
 
@@ -82,7 +86,7 @@ Environment variables:
 | `GROOVE_FFMPEG`             | Path to `ffmpeg`                                                  |
 | `GROOVE_FPCALC`             | Path to `fpcalc`                                                  |
 | `GROOVE_YTDLP`              | Path to `yt-dlp`                                                  |
-| `GROOVE_SOULSEEK_USER`      | Soulseek user name                                                |
+| `GROOVE_SOULSEEK_USER`      | Soulseek user name (optional)                                                |
 | `GROOVE_SOULSEEK_PASSWORD`  | Soulseek password                                                 |
 | `GROOVE_SEEKER_CONFIG_DIR`  | Where the generated Soulseek account is kept (Windows)            |
 | `GROOVE_SPOTIFY_TOKEN`      | Spotify user token, for the official API and ISRCs                |
