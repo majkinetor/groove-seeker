@@ -1,0 +1,14 @@
+name: Audio tools
+description: Install ffmpeg and Chromaprint fpcalc
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y ffmpeg libchromaprint-tools
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: brew install ffmpeg chromaprint
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: choco install ffmpeg chromaprint -y --no-progress

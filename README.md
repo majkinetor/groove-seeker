@@ -1,108 +1,104 @@
 # Groove Seeker
 
-[Development documentation](docs/README.md)
+Groove Seeker finds better copies of the recordings you own. It reads your music folder without changing it, searches Soulseek, downloads candidates to a separate folder, and helps you compare them by measurement and by ear.
 
-Groove Seeker is an early cross-platform .NET 10 application for finding candidate copies of recordings. It can read a music folder without changing it, import recording metadata, search Soulseek, download candidates to a separate folder, and report fingerprint and spectrum evidence. **The matching and quality checks are experimental. Review results before treating a file as a replacement.**
+> [!WARNING]
+> Early release. Matching and quality checks are evidence for review, not proof. Check a copy before you replace your original with it.
 
-See the [audio quality comparison plan](docs/reports/Audio%20quality%20comparison%20plan.md) for proposed whole-track checks, synchronized listening and reversible replacement. The accepted acquisition design targets **N distinct audio candidates**, continuing past duplicates until that target or a separate effort budget is reached. Tags, artwork, peers and containers do not by themselves make audio distinct; equivalent copies of the original do not advance N. This is planned behavior, not the current batch downloader behavior described below.
+- [Sessions](#sessions): import a folder or playlist, then search and download.
+- [Quality and listening](#quality-and-listening): measure copies side by side and switch between them while playing.
+- [Replacement](#replacement): swap in a better copy, with a backup and Undo.
+- [Samples](#samples): file vinyl, hum and other examples.
+- [Command line](docs/cli.md): every step as a command.
 
-For continuing development, read the [implementation handoff](docs/reports/HANDOFF.md) and explore the [interactive session mockup](docs/reports/session-walkthrough.html). Its editable source is included under docs/reports/mockups/.
+## Install
 
-## Requirements and startup
+Download the zip for your system from [Releases](https://github.com/majkinetor/groove-seeker/releases), unpack it, and install:
 
-- .NET 10 SDK (or .NET and ASP.NET Core 10 runtimes for a published build).
-- `ffmpeg` on `PATH` for spectrum analysis; set `GROOVE_FFMPEG` to an executable path if needed.
-- [Chromaprint `fpcalc`](https://acoustid.org/chromaprint) on `PATH` for fingerprint comparison; alternatively set `GROOVE_FPCALC` to its executable path.
-- `yt-dlp` on `PATH` for public YouTube playlist metadata without an API key; alternatively set `GROOVE_YTDLP` to its executable path.
+| Tool                                         | Needed for                           |
+| -------------------------------------------- | ------------------------------------ |
+| `ffmpeg`                                     | analysis, quality, listening         |
+| [`fpcalc`](https://acoustid.org/chromaprint) | fingerprint comparison               |
+| `yt-dlp`                                     | YouTube playlists without an API key |
 
-Start the local browser interface:
+Each must be on `PATH`, or set in its environment variable (see [Settings](#settings)).
 
-```sh
-dotnet run --project src/GrooveSeeker -- serve
-```
+Run `GrooveSeeker serve` and open `http://127.0.0.1:54832/`. Ctrl+C stops it. Only one instance runs at a time.
 
-Open the printed `http://127.0.0.1:54832/` URL on the same computer. The server binds to loopback, uses a fresh per-launch request token, and stops with Ctrl+C. The fixed port lets the same browser retain its local run history across restarts; only one instance can use it at a time. Paths entered in the UI should be absolute. It runs one operation at a time. Enter an optional output JSON path to save results; this creates a new file and refuses to overwrite an existing one. Keep output and checkpoints outside the source music folder.
+To run from source instead, install the .NET 10 SDK and run `dotnet run --project src/GrooveSeeker -- serve`.
 
-The interface groups an input and its pipeline runs into a session stored on the machine running Groove Seeker under the user's local application data. Choose a folder, Spotify or YouTube playlist, or MusicBrainz input; import and search are enabled by default, while download and audio verification are optional. Sessions retain completed step results and can be reopened, run again, or used to download the most recent search again. Recent input paths and pipeline choices are remembered in the browser. Older browser-only runs remain under Advanced operations. The main workflow searches all imported recordings using up to two concurrent Soulseek searches; results still appear in input order when the step finishes. Downloaded tracks go to a session folder under the configured download root. The results page displays compact recordings, expandable candidates, fingerprint comparisons, spectral bands, and per-recording activity where available. A session JSON snapshot is saved automatically alongside its downloads. Searches write checkpoints so an interrupted search can be resumed from its session. A temporary copy is created when a result is passed to another operation and removed when the server stops normally. Progress messages appear while commands run, and scans and supported batch searches and downloads display completed items as they arrive. Other operations may report only their current activity until they finish.
+## Sessions
 
-## Typical workflow
+A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, or a MusicBrainz collection or recording, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run them again or continue an interrupted search.
 
-The same operations are available from the UI or CLI. Run commands from the repository root; examples below use the built DLL after `dotnet build src/GrooveSeeker`.
+Downloads go to `sessions/<session>/downloads` in the root folder; your music folder is only read. Each recording keeps a set number of distinct copies; files with exactly the same decoded audio as one already kept, or as the original, don't count.
 
-1. Scan an audio folder, or import metadata. The scan reads tags, ISRCs, recording IDs, duration and bitrate from common formats including MP3, FLAC, Ogg and WAV, and does not modify source files:
+> [!NOTE]
+> Soulseek searches by artist and title. Recordings with only an ISRC need a lookup or a manual correction first. A lossless extension is a claim by the peer, not verified.
 
-   ```sh
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll scan /music/folder > inventory.json
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll import-mb https://musicbrainz.org/collection/COLLECTION-ID > inventory.json
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll import-mb RECORDING-MBID > inventory.json
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll import-isrc ISRC > inventory.json
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll import-spotify-isrc ISRC > inventory.json
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll lookup-links RECORDING-MBID
-   ```
+## Quality and listening
 
-   MusicBrainz is contacted only for its explicit commands. Its external links are relationships, not necessarily full-download URLs. Multiple recordings for an ISRC are retained for review. Private MusicBrainz collections are not supported yet.
+Expand a downloaded recording and choose **Quality & listen**. Analysis runs on the server and continues if you close the browser; **Comparisons** reopens finished reports.
 
-2. Search the inventory and save results. The number is the maximum count of entries to process; the optional checkpoint is updated as each entry finishes. To resume, rerun with the same input and checkpoint and a higher limit. Changing the input requires a new checkpoint.
+| Measurement | Shows                                               |
+| ----------- | --------------------------------------------------- |
+| Loudness    | LUFS, true peak, loudness range                     |
+| Waveform    | clipping, clicks, silence, channel gaps             |
+| Spectrum    | spectrogram, lossy-style high-frequency cutoff, hum |
+| Crackle     | vinyl surface noise: none, light, clear or heavy    |
+| Fingerprint | whole-track similarity to the original              |
+| Alignment   | offset and speed difference to the original         |
 
-   ```sh
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll search-batch inventory.json 10 checkpoint.json > batch-results.json
-   ```
+The player keeps all copies in time and at matched loudness. Keys 1–4 switch copies, Space plays and pauses, and issue buttons loop the spot they found. Copies deleted after analysis are marked **removed**.
 
-   For a single item, save results with `search "artist title" > single-results.json` or `search-file /path/to/original.mp3 > single-results.json`. Soulseek searches by name; ISRC-only entries are reported as skipped unless you first look them up or provide artist and title. Ranking uses filename tokens and duration, penalizes some version markers, and treats a lossless extension as an unverified claim.
+See [behavior and limits](docs/architecture/quality-workflow.md).
 
-3. Review and download. For one single-search result, select its **1-based** number:
+## Replacement
 
-   ```sh
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll download single-results.json 1 /separate/output/candidate.flac
-   ```
+**Use this copy — backup & replace** puts a copy in place of the original. Tags and artwork can be carried over, a verified backup goes to `.groove-backups` beside the original, and **Undo** restores the exact original bytes. Automatic replacement is off by default and only accepts clear lossy-to-lossless upgrades.
 
-   For batch results, `download-batch batch-results.json RECORDING-NUMBER CANDIDATE-NUMBER OUTPUT-FILE` selects one candidate. `fetch-batch batch-results.json EXISTING-OUTPUT-DIRECTORY [N] [no-fingerprint]` acquires up to N candidates (default 3, range 1–20), trying at most 5 × N source offers per recording. It prefers advertised lossless formats, then 320 kbps MP3, meeting the name/duration threshold. Each download is decoded completely to native-rate/channel float64 PCM for an exact audio hash. Copies with identical decoded samples, including copies of the original, do not advance the target. Tags and artwork do not affect this identity. Gain changes, leading silence and different encodings still count separately in this first version: near-equivalence grouping is unfinished.
+## Samples
 
-   If enabled and an original is available, the existing experimental fingerprint check rejects very low similarity. All acquired candidates remain **unverified**; no automatic replacement is performed. Each accepted candidate appears separately in results and can be verified. Duplicate/rejected files are retained, and an acquisition JSON report is saved after each attempt in the output folder. This report preserves evidence but does not yet implement automatic download resume. Existing destinations are not overwritten. The web pipeline exposes and remembers the candidate target.
+Middle-click a copy to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it.
 
-   `audio-identity AUDIO-FILE` prints the exact decoded-audio identity for diagnostics. It requires FFmpeg and does not alter the input.
+## Settings
 
-4. Check audio and export:
+**Options** in the interface:
 
-   ```sh
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll compare /music/original.mp3 /separate/output/candidate.flac
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll spectrum /separate/output/candidate.flac
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll lookup-acoustid /separate/output/candidate.flac RECORDING-MBID
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll verify-batch download-report.json > verification.json
-   dotnet src/GrooveSeeker/bin/Debug/net10.0/GrooveSeeker.dll archive /separate/output /separate/output.zip
-   ```
+| Setting                                     | What it does                             |
+| ------------------------------------------- | ---------------------------------------- |
+| Music folder shortcut                       | Folder offered first when choosing input |
+| Root folder                                 | Where sessions and samples are stored    |
+| Preserve original tags & artwork by default | Carry tags over during replacement       |
 
-   Fingerprint similarity is an uncalibrated bit-similarity measure, not a probability of identity; the spectrum warning is a heuristic, not proof of a transcode or of lossless origin. AcoustID lookup requires `GROOVE_ACOUSTID_CLIENT_ID` and sends the calculated fingerprint and duration to AcoustID; it has not yet been tested with a live key. The archive must be outside the source directory and cannot overwrite an existing file.
+Environment variables:
 
-## Input JSON
+| Variable                    | What it does                                                      |
+| --------------------------- | ----------------------------------------------------------------- |
+| `GROOVE_ROOT`               | Root folder; default `Downloads/GrooveSeeker` in your home folder |
+| `GROOVE_WEB_BIND`           | IPv4 address to listen on; default `127.0.0.1`                    |
+| `GROOVE_FFMPEG`             | Path to `ffmpeg`                                                  |
+| `GROOVE_FPCALC`             | Path to `fpcalc`                                                  |
+| `GROOVE_YTDLP`              | Path to `yt-dlp`                                                  |
+| `GROOVE_SOULSEEK_USER`      | Soulseek user name                                                |
+| `GROOVE_SOULSEEK_PASSWORD`  | Soulseek password                                                 |
+| `GROOVE_SEEKER_CONFIG_DIR`  | Where the generated Soulseek account is kept (Windows)            |
+| `GROOVE_SPOTIFY_TOKEN`      | Spotify user token, for the official API and ISRCs                |
+| `GROOVE_YOUTUBE_API_KEY`    | YouTube API key, instead of `yt-dlp`                              |
+| `GROOVE_ACOUSTID_CLIENT_ID` | AcoustID client, for `lookup-acoustid`                            |
 
-Input is an array or an object containing `recordings`. Every field is optional; search needs artist and title for Soulseek. Original metadata is retained in the batch results.
+## Notes
 
-```json
-{"recordings": [{"artist": "Example Artist", "title": "Example Track", "durationSeconds": 245, "album": "Example Album", "year": 2001, "isrcs": ["USABC1200001"], "musicBrainzRecordingId": null}]}
-```
-
-Folder scan output can be used directly. Spotify and YouTube playlist import commands are `import-spotify PLAYLIST-URL` and `import-youtube PLAYLIST-URL`. Public Spotify playlists work without a token through the public embed, but it provides at most 100 entries and lacks ISRCs; completeness cannot be verified. For the official Spotify API instead, set `GROOVE_SPOTIFY_TOKEN` to an authorized user access token. Public YouTube playlists use the installed `yt-dlp` for metadata only if no API key is supplied; alternatively set `GROOVE_YOUTUBE_API_KEY` to use the API. Private YouTube playlists are not supported. The authenticated API adapters have not yet been tested with live credentials. YouTube title splitting is uncertain and entries are marked for review. Imported metadata contains links to its source. The application does not download audio from Spotify or YouTube.
-
-Use `review INPUT-JSON RECORDING-NUMBER ARTIST TITLE > reviewed.json` to correct and approve a flagged recording, preserving the original input file and metadata. `import-spotify-isrc` resolves an ISRC without MusicBrainz when an authorized Spotify token is available; results without a confirmed ISRC remain flagged for review.
-
-
-## Accounts and privacy
+### Accounts and privacy
 
 On Windows, the first Soulseek search creates a per-user account with Windows-encrypted credentials under local application data. A successful first login registers the account. Set both `GROOVE_SOULSEEK_USER` and `GROOVE_SOULSEEK_PASSWORD` to use your own account; these override the default. On Linux and macOS, provide an account via those environment variables for now. `GROOVE_SEEKER_CONFIG_DIR` changes the Windows account location. Do not put passwords in command arguments.
 
 Soulseek sees searches and connections. The prototype does not share files, but [Soulseek's rules](https://www.slsknet.org/news/node/681) restrict automated or incomplete clients. The client identifier is provisional. Do not use the application for extensive automated searches without resolving that limitation.
 
-Groove Seeker is licensed under GPL-3.0-only. It uses Soulseek.NET 10.0.2, copyright JP Dillingham; its source license includes additional terms reproduced in [LICENSE](LICENSE) and [SOULSEEK-LICENSE.txt](SOULSEEK-LICENSE.txt). The NuGet package is unlisted, so its availability and the dependency's distribution requirements still need review before release. Spotify and YouTube integrations are subject to their API terms and availability.
+Groove Seeker is licensed under GPL-3.0-only. It uses Soulseek.NET 10.0.2, copyright JP Dillingham; its source license includes additional terms reproduced in [LICENSE](LICENSE) and [SOULSEEK-LICENSE.txt](SOULSEEK-LICENSE.txt). Spotify and YouTube integrations are subject to their API terms and availability.
 
-## Checks
+### Limits
 
-```sh
-dotnet run --project tests/GrooveSeeker.Checks
-```
+Tested on Windows; other platforms are built and checked in CI only. Spotify without a token reads at most 100 public entries and no ISRCs. Private YouTube playlists and private MusicBrainz collections are not supported. Live Spotify, YouTube API and AcoustID credentials are untested.
 
-CI is configured for Windows, macOS and Linux; only Windows has been tested locally so far. The authenticated playlist integrations need live credentials and further verification. Automatic fingerprint decisions, calibrated spectral classification, reliable end-to-end third-party downloads, and a complete Soulseek client remain unfinished.
-
-### Quality comparison and listening
-
-Open a saved session, expand a downloaded track and choose **Quality & listen**. **Comparisons** reopens reports. Interrupted batches can use **Recover downloaded files**. Analysis includes full-file loudness/peaks, waveform and spectrograms, experimental defect warnings, full-track fingerprints and timing alignment. The player switches aligned copies, matches loudness, loops issues and saves timing notes. Optional replacement keeps a verified backup and supports Undo; automatic replacement is opt-in and retains uncertain originals. See [behavior, validation and limits](docs/architecture/quality-workflow.md).
+[Development documentation](docs/README.md)

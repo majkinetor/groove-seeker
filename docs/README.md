@@ -2,6 +2,8 @@
 
 This directory is the home for Groove Seeker's development documentation, architecture, design plans, research and mockups.
 
+- [Command line reference](cli.md)
+- [Release and testing](release.md)
 - [Working quality, listening and replacement implementation](architecture/quality-workflow.md)
 - [Implementation handoff](reports/HANDOFF.md)
 - [Audio quality comparison and acquisition plan](reports/Audio%20quality%20comparison%20plan.md)

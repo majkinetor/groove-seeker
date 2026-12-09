@@ -45,6 +45,10 @@ internal static class QualityChecks
             Check(conflictRefused&&await File.ReadAllTextAsync(conflict)=="unrelated","Unrelated destination overwritten");
             await File.AppendAllTextAsync(candidate,"changed");
             bool refused=false;try{await AudioReplacement.Apply(first,second,Path.Combine(root,"second"),false);}catch(IOException){refused=true;}Check(refused,"Changed candidate was not refused");
+            string clean=Path.Combine(root,"clean.f32"),clicky=Path.Combine(root,"clicky.f32");
+            using(var cw=new BinaryWriter(File.Create(clean)))using(var kw=new BinaryWriter(File.Create(clicky)))for(int i=0;i<44100*30;i++){float v=(float)(.3*Math.Sin(i*2*Math.PI*440/44100));cw.Write(v);kw.Write(i%(44100/3)==100?v+.5f:v);}
+            Check(QualityAnalysis.Crackle(clean,44100,1).PerMinute<40,"Clean tone reported crackle");
+            Check(QualityAnalysis.Crackle(clicky,44100,1).PerMinute>=150,"Clicks not reported as heavy crackle");
             Console.WriteLine("Quality, alignment, loudness, metadata, replacement and undo checks passed.");
         }
         finally{Directory.Delete(root,true);}

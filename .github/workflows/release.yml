@@ -1,0 +1,60 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64,     os: windows-latest }
+          - { rid: linux-x64,   os: ubuntu-latest }
+          - { rid: osx-x64,     os: macos-13 }
+          - { rid: osx-arm64,   os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: ./.github/actions/audio-tools
+      - name: Checks
+        run: dotnet run --project tests/GrooveSeeker.Checks --configuration Release
+      - name: Publish
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          dotnet publish src/GrooveSeeker/GrooveSeeker.csproj -c Release -r ${{ matrix.rid }} --self-contained \
+            -p:PublishSingleFile=true -p:Version="$v" -o out/GrooveSeeker
+          cp README.md LICENSE SOULSEEK-LICENSE.txt out/GrooveSeeker/
+      - name: Smoke test
+        shell: bash
+        run: |
+          exe=out/GrooveSeeker/GrooveSeeker; [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" --help | head -3
+          ffmpeg -v error -f lavfi -i sine=frequency=440:duration=5 -c:a flac smoke.flac
+          "$exe" spectrum smoke.flac > spectrum.json && test -s spectrum.json
+          "$exe" serve > serve.log 2>&1 & pid=$!
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:54832/ -o /dev/null && ok=1 && break; sleep 1; done
+          kill $pid || true; cat serve.log; [ "$ok" = 1 ]
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path out/GrooveSeeker/* -DestinationPath "GrooveSeeker-${{ github.ref_name }}-${{ matrix.rid }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.rid }}
+          path: GrooveSeeker-*.zip
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: GrooveSeeker-*.zip
+          generate_release_notes: true
