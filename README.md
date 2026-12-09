@@ -60,7 +60,8 @@ See [behavior and limits](docs/architecture/quality-workflow.md).
 
 ## Samples
 
-Middle-click a copy to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it.
+Middle-click a copy to file it as a **vinyl**, **hum** or **other** sample in `samples/<label>` in the root folder. Choosing the label again removes it. The feture is used to collect audio for later analytics that can influence the quality measurement algorythms. This is not automtic - the point is to have a collection of defects for later analysis by AI so algorythm parameters can be tweaked for better overall experience and avoiding non-useful or false postive metrics. 
+
 
 ## Settings
 
