@@ -1,6 +1,6 @@
 # Groove Seeker
 
-Groove Seeker downloads better copies of the recordings you own or you can provide metadata for. The input is list of tracks (music folder, Spotify/YT playlist MB collection), searches Soulseek, downloads candidates to a separate folder, and helps you compare them by measurement and by ear using synchronised listen of all candidates at once.
+Groove Seeker downloads better copies of the recordings you own or you can provide metadata for. The input is list of tracks (music folder, Spotify/YT playlist, MB collection). It proceedes to search for candidates via Soulseek, downloads candidates to a separate folder, and helps you compare them by measurement and by ear using synchronised listening of all candidates at once where you select winner. Finally, you can replace originals with winners or collect them into folder.
 
 <img width="3597" height="1830" alt="image" src="https://github.com/user-attachments/assets/917694a4-28b4-458f-9cbd-efb854505306" />
 
