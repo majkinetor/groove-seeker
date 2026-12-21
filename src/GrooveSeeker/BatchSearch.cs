@@ -102,17 +102,17 @@ internal static class BatchSearch
                     object item;
                     object? preview = null;
                     int trackNumber = firstIndex + index + 1;
-                    bool named = !string.IsNullOrWhiteSpace(recording.Artist) && !string.IsNullOrWhiteSpace(recording.Title);
+                    bool named = Queries(recording).Length > 0;
                     if (!named)
                         item = new { recording, status = "skipped", reason = "Search requires artist and title.", candidates = Array.Empty<SearchCandidate>() };
                     else
                     {
-                        string query = $"{recording.Artist} {recording.Title}".Trim();
+                        string query = string.Join(" | ", Queries(recording));
                         LogErr($"Searching {trackNumber}: {query}");
                         try
                         {
                             var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0);
-                            var slskTask = SoulseekSearch.SearchAsync(client, query, reference);
+                            var slskTask = SearchAllAsync(client, Queries(recording), reference);
                             var candidates = (await slskTask).OrderByDescending(c => c.MatchScore ?? 0).ToArray();
                             item = new { recording, status = "searched", reason = (string?)null, candidates };
                             preview = new { recording, status = "searched", reason = (string?)null, candidates = candidates.Take(100).ToArray(), totalCandidates = candidates.Length, previewOnly = candidates.Length > 100 };
@@ -189,16 +189,16 @@ internal static class BatchSearch
                 var recording = pending[index];
                 object item;
                 object? preview = null;
-                if (string.IsNullOrWhiteSpace(recording.Artist) || string.IsNullOrWhiteSpace(recording.Title))
+                if (Queries(recording).Length == 0)
                     item = new { recording, status = "skipped", reason = "Soulseek search requires artist and title; ISRC-only lookup is not supported by this source.", candidates = Array.Empty<SearchCandidate>() };
                 else
                 {
-                    string query = $"{recording.Artist} {recording.Title}";
+                    string query = string.Join(" | ", Queries(recording));
                     Console.Error.WriteLine($"Searching {firstIndex + index + 1}: {query}");
                     try
                     {
-                        var reference = new RecordingReference(recording.Artist, recording.Title, recording.DurationSeconds ?? 0);
-                        var candidates = await SoulseekSearch.SearchAsync(client!, query, reference);
+                        var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0);
+                        var candidates = (await SearchAllAsync(client!, Queries(recording), reference)).OrderByDescending(c => c.MatchScore ?? 0).ToArray();
                         item = new { recording, status = "searched", reason = (string?)null, candidates };
                         preview = new { recording, status = "searched", reason = (string?)null, candidates = candidates.Take(100).ToArray(), totalCandidates = candidates.Length, previewOnly = candidates.Length > 100 };
                     }
@@ -256,6 +256,31 @@ internal static class BatchSearch
             created = false;
         }
         finally { if (created && File.Exists(temp)) File.Delete(temp); }
+    }
+    // Search phrases: custom "searchPhrases" from the input when given, otherwise "Artist Title".
+    internal static string[] Queries(InputRecording r)
+    {
+        if (r.SourceMetadata is { ValueKind: JsonValueKind.Object } m && m.TryGetProperty("searchPhrases", out var p) && p.ValueKind == JsonValueKind.Array)
+        {
+            var custom = p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (custom.Length > 0) return custom;
+        }
+        return string.IsNullOrWhiteSpace(r.Artist) || string.IsNullOrWhiteSpace(r.Title) ? [] : [$"{r.Artist} {r.Title}".Trim()];
+    }
+    // Runs every phrase and merges the candidates, keeping one entry per user and path.
+    static async Task<SearchCandidate[]> SearchAllAsync(Soulseek.SoulseekClient client, string[] queries, RecordingReference reference)
+    {
+        if (queries.Length == 1) return await SoulseekSearch.SearchAsync(client, queries[0], reference);
+        var merged = new Dictionary<(string, string), SearchCandidate>();
+        Exception? last = null;
+        int ok = 0;
+        foreach (var q in queries)
+        {
+            try { foreach (var c in await SoulseekSearch.SearchAsync(client, q, reference)) merged.TryAdd((c.User, c.Path), c); ok++; }
+            catch (Exception e) when (e is Soulseek.SoulseekClientException or TimeoutException) { last = e; }
+        }
+        if (ok == 0 && last is not null) throw last;
+        return merged.Values.ToArray();
     }
     public static List<InputRecording> Parse(string json)
     {
