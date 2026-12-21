@@ -709,3 +709,8 @@ body:has(.operation-panel:not(.inline):not([hidden])){--op-h:0px}.operation-deta
 .phrase-edit{background:#0c110e;color:inherit;border:1px solid #3b5141;flex:1;min-width:0;box-sizing:border-box;padding:6px 9px;border-radius:6px;font:.78rem ui-monospace,monospace;resize:vertical}
 .phrase-bar+.phrase-bar .meta{padding-left:calc(4.5em + 8px)}
 .phrase-bar button{min-height:30px;height:30px;padding:5px 11px;border:0}.phrase-bar button.icon{width:30px;padding:0}
+.candidate summary input.pick{accent-color:#b8e986;width:16px;height:16px;margin:0 8px 0 0;vertical-align:middle;cursor:pointer}
+.candidate.picked>summary{background:#17241b}
+.pick-bar{position:sticky;bottom:0;display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;background:#18211b;border-radius:8px;z-index:1}
+.pick-bar[hidden]{display:none}.pick-bar .pick-sp{flex:1}
+.pick-bar button{border:0}

@@ -96,7 +96,10 @@ internal static class BatchDownload
             return !(c.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number && sz.GetInt64() > 0 && sz.GetInt64() < refSeconds * 40000 * 0.8);
         }
         var eligible = result.GetProperty("candidates").EnumerateArray().Where(c => c.TryGetProperty("matchScore", out var score) && score.ValueKind == JsonValueKind.Number && score.GetDouble() >= 0.8 && PlausibleLength(c)).ToArray();
-        var choices = eligible.Where(IsLossless).OrderByDescending(c => c.GetProperty("matchScore").GetDouble()).Concat(eligible.Where(IsHighBitrateMp3).OrderByDescending(c => c.GetProperty("matchScore").GetDouble())).Take(target * 5).ToArray();
+        // Candidates the owner picked by hand skip the name, length and format filters, and each one is fetched.
+        bool manual = result.TryGetProperty("manual", out var mf) && mf.ValueKind == JsonValueKind.True;
+        if (manual) { eligible = result.GetProperty("candidates").EnumerateArray().ToArray(); target = eligible.Length; }
+        var choices = manual ? eligible : eligible.Where(IsLossless).OrderByDescending(c => c.GetProperty("matchScore").GetDouble()).Concat(eligible.Where(IsHighBitrateMp3).OrderByDescending(c => c.GetProperty("matchScore").GetDouble())).Take(target * 5).ToArray();
         if (choices.Length == 0) { addReport(new { number, artist, title, referencePath, status = "not-found", path = (string?)null, reason = "No advertised lossless or 320 kbps MP3 candidate met the name and duration threshold." }); await saveAsync(); return; }
         double expectSeconds=refSeconds>0?refSeconds:(!string.IsNullOrWhiteSpace(referencePath)?AudioSeconds(referencePath):0);
         var trackSync = new object();
@@ -132,7 +135,7 @@ internal static class BatchDownload
         {
             string remote = Text(choice, "path") ?? "", peer = Text(choice, "user") ?? "";
             string ext = Path.GetExtension(remote).ToLowerInvariant();
-            if (!allowedExts.Contains(ext) || existingPeers.Contains($"{peer}|{remote}")) continue;
+            if ((!manual && !allowedExts.Contains(ext)) || existingPeers.Contains($"{peer}|{remote}")) continue;
             queue.Enqueue((remote, peer, choice.GetProperty("size").GetInt64(), ext));
         }
         var activeTasks = new List<Task>();

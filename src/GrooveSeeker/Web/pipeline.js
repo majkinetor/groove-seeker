@@ -608,3 +608,22 @@ $('openSessions').hidden=true;$('closeSessions').hidden=true;setTimeout(showHome
 {const mb=$('menuButton'),mm=$('mainMenu');const close=()=>{mm.hidden=true;mb.setAttribute('aria-expanded','false')};mb.addEventListener('click',e=>{e.stopPropagation();mm.hidden=!mm.hidden;mb.setAttribute('aria-expanded',String(!mm.hidden))});mm.addEventListener('click',close);document.addEventListener('click',e=>{if(!e.target.closest('.hamburger'))close()});$('openLogs').addEventListener('click',()=>{if(!$('activityTab')?.hidden)sessionsDialog.close();else showHomeSessions()})}
 
 syncTextInput();$('browseInput').hidden=$('inputKind').value!=='scan';
+
+// Downloads the candidates the owner ticked for one track, skipping the automatic filters and limits, and adds them to its downloads.
+async function pickDownload(track,picked){
+ if(pipelineBusy||!activeSession||!picked.length)return;
+ const options=activeSession.options||choices(),key=trackBaseKey(track.recording);
+ pipelineBusy=true;$('startPipeline').disabled=true;drawRuns();
+ try{
+  if(!activeSession.downloadPath){const created=await responseJson(await authorizedFetch('/api/download-session',{method:'POST',headers:sessionHeaders,body:JSON.stringify({label:activeSession.label||activeSession.input||''})}));activeSession.downloadPath=created.path;await saveSession()}
+  const folder=await responseJson(await authorizedFetch('/api/folder',{method:'POST',headers:sessionHeaders,body:JSON.stringify({parent:activeSession.downloadPath,name:'pick-'+newId().slice(0,12)})}));
+  const search={results:[{recording:track.recording,status:'searched',reason:null,candidates:picked,manual:true}]};
+  const row=[...results.querySelectorAll('.recording')].findIndex(c=>{try{return trackBaseKey(JSON.parse(c.dataset.search||'{}'))===key}catch{return false}});
+  const downloaded=await executeStep('fetch-batch',[await stage(search),folder.path,String(picked.length),...(options.verify?[]:['no-fingerprint'])],'Download',row>=0?[row]:null);
+  activeSession.runs.push({step:'Download',time:Date.now(),...downloaded});await saveSession();drawRuns();
+  show(downloaded.value,'Downloads',downloaded.log+'\n'+JSON.stringify(downloaded.value,null,2));
+  if(options.verify||options.spectrum)await queueQuality(downloaded.value);
+  $('progress').hidden=true;
+ }catch(e){reportClientError('Pick download: '+(e.stack||e.message));$('progress').hidden=false;$('status').textContent=e.message}
+ finally{pipelineBusy=false;$('startPipeline').disabled=false;drawRuns()}
+}
