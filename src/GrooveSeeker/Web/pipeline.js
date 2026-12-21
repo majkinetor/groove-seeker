@@ -607,3 +607,5 @@ new MutationObserver(()=>{for(const r of document.querySelectorAll('#settings,#a
 function showHomeSessions(){if(location.pathname!=='/'||activeSession||sessionsDialog.open)return;sessionsDialog.showModal();listSessions()}
 $('openSessions').hidden=true;$('closeSessions').hidden=true;setTimeout(showHomeSessions,0);
 {const mb=$('menuButton'),mm=$('mainMenu');const close=()=>{mm.hidden=true;mb.setAttribute('aria-expanded','false')};mb.addEventListener('click',e=>{e.stopPropagation();mm.hidden=!mm.hidden;mb.setAttribute('aria-expanded',String(!mm.hidden))});mm.addEventListener('click',close);document.addEventListener('click',e=>{if(!e.target.closest('.hamburger'))close()});$('openLogs').addEventListener('click',()=>{if(!$('activityTab')?.hidden)sessionsDialog.close();else showHomeSessions()})}
+
+syncTextInput();$('browseInput').hidden=$('inputKind').value!=='scan';
