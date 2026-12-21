@@ -480,8 +480,15 @@ addEventListener('scroll',()=>{if(scrollRestoring)return;clearTimeout(scrollSave
 function restoreSessionScroll(id){let y=0;try{y=Number(sessionStorage.getItem('groove-scroll:/sessions/'+id))||0}catch{}if(!y)return;scrollRestoring=true;const until=Date.now()+8000;const step=()=>{if(!scrollRestoring)return;if(location.pathname!=='/sessions/'+id){scrollRestoring=false;return}scrollTo(0,y);if(Math.abs(scrollY-y)<2||Date.now()>until){scrollRestoring=false;return}requestAnimationFrame(step)};const stop=()=>{scrollRestoring=false};addEventListener('wheel',stop,{once:true,passive:true});addEventListener('touchstart',stop,{once:true,passive:true});step()}
 
 // Forget everything recorded for one track (search, downloads, comparison, verdict) and search+download it again.
-async function redoTrack(track){
- if(pipelineBusy||!activeSession)return;
+const queuedRedos=new Set();
+async function redoTrack(track,btn){
+ if(!activeSession)return;
+ if(pipelineBusy){
+  const sess=activeSession,qk=trackBaseKey(track.recording);if(queuedRedos.has(qk))return;
+  queuedRedos.add(qk);if(btn){btn.textContent='Queued';btn.disabled=true;btn.title='Runs when the current run finishes'}
+  while(pipelineBusy)await new Promise(r=>setTimeout(r,1000));
+  queuedRedos.delete(qk);if(activeSession!==sess)return;
+ }
  const rec=track.recording,name=[rec.artist,rec.title].filter(Boolean).join(' - ')||rec.path||'this track';
  const key=trackBaseKey(rec),options=activeSession.options||choices();
  activeSession.trackResets={...(activeSession.trackResets||{}),[key]:Date.now()};
