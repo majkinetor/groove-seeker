@@ -483,7 +483,6 @@ function restoreSessionScroll(id){let y=0;try{y=Number(sessionStorage.getItem('g
 async function redoTrack(track){
  if(pipelineBusy||!activeSession)return;
  const rec=track.recording,name=[rec.artist,rec.title].filter(Boolean).join(' - ')||rec.path||'this track';
- if(!confirm(`Run ${name} again? Its current search results, downloads, comparison and verdict will be discarded.`))return;
  const key=trackBaseKey(rec),options=activeSession.options||choices();
  activeSession.trackResets={...(activeSession.trackResets||{}),[key]:Date.now()};
  if(track.comparisonId&&activeSession.comparisonStates)delete activeSession.comparisonStates[track.comparisonId];
