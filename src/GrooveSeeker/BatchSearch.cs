@@ -111,7 +111,7 @@ internal static class BatchSearch
                         LogErr($"Searching {trackNumber}: {query}");
                         try
                         {
-                            var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0);
+                            var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0, CustomPhrases(recording));
                             var slskTask = SearchAllAsync(client, Queries(recording), reference);
                             var candidates = (await slskTask).OrderByDescending(c => c.MatchScore ?? 0).ToArray();
                             item = new { recording, status = "searched", reason = (string?)null, candidates };
@@ -197,7 +197,7 @@ internal static class BatchSearch
                     Console.Error.WriteLine($"Searching {firstIndex + index + 1}: {query}");
                     try
                     {
-                        var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0);
+                        var reference = new RecordingReference(recording.Artist ?? "", recording.Title ?? "", recording.DurationSeconds ?? 0, CustomPhrases(recording));
                         var candidates = (await SearchAllAsync(client!, Queries(recording), reference)).OrderByDescending(c => c.MatchScore ?? 0).ToArray();
                         item = new { recording, status = "searched", reason = (string?)null, candidates };
                         preview = new { recording, status = "searched", reason = (string?)null, candidates = candidates.Take(100).ToArray(), totalCandidates = candidates.Length, previewOnly = candidates.Length > 100 };
@@ -266,6 +266,11 @@ internal static class BatchSearch
             if (custom.Length > 0) return custom;
         }
         return string.IsNullOrWhiteSpace(r.Artist) || string.IsNullOrWhiteSpace(r.Title) ? [] : [$"{r.Artist} {r.Title}".Trim()];
+    }
+    static string[]? CustomPhrases(InputRecording r)
+    {
+        var q = Queries(r);
+        return q.Length == 1 && q[0] == $"{r.Artist} {r.Title}".Trim() ? null : q;
     }
     // Runs every phrase and merges the candidates, keeping one entry per user and path.
     static async Task<SearchCandidate[]> SearchAllAsync(Soulseek.SoulseekClient client, string[] queries, RecordingReference reference)
