@@ -20,7 +20,7 @@ if (args.Length == 1 && args[0] is "--help" or "-h" or "help")
     Console.WriteLine("""
         Groove Seeker — use 'serve' for the local browser interface.
         Input: scan, import-mb, import-isrc, import-spotify-isrc, import-spotify,
-               import-youtube, merge, merge-dedupe, review, lookup-links
+               import-youtube, import-text, merge, merge-dedupe, review, lookup-links
         Search: search, search-file, search-batch
         Download: download, download-batch, fetch-batch
         Verify: compare, spectrum, verify-batch, lookup-acoustid
@@ -71,6 +71,9 @@ if (args.Length >= 2 && args[0] == "import-isrc")
 
 if (args.Length == 2 && (args[0] == "import-spotify" || args[0] == "import-youtube"))
     return await PlaylistImport.RunAsync(args[0][7..], args[1]);
+
+if (args.Length == 2 && args[0] == "import-text")
+    return TextImport.Run(args[1]);
 
 if (args.Length >= 2 && args[0] == "import-mb")
     return await MusicBrainzImport.RunAsync(args[1..]);

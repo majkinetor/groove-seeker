@@ -1,6 +1,6 @@
 # Groove Seeker
 
-Groove Seeker downloads better copies of the recordings you own, or that you can provide metadata for. The input is a list of tracks (music folder, Spotify/YT playlist, MusicBrainz collection). It then searches for candidates via Soulseek, downloads them to a separate folder, and lets you compare them by measurement and by ear. With the help of synchronised listening of all candidates at once (hovering a candidate with the mouse activates its audio) you select a winner manually or automatically based on quality measurements. Finally, originals can be replaced by winners, or winners can be collected into a destination folder.
+Groove Seeker downloads better copies of the recordings you own, or that you can provide metadata for. The input is a list of tracks (music folder, Spotify/YT playlist, MusicBrainz collection, pasted text list). It then searches for candidates via Soulseek, downloads them to a separate folder, and lets you compare them by measurement and by ear. With the help of synchronised listening of all candidates at once (hovering a candidate with the mouse activates its audio) you select a winner manually or automatically based on quality measurements. Finally, originals can be replaced by winners, or winners can be collected into a destination folder.
 
 <img width="3597" height="1830" alt="image" src="https://github.com/user-attachments/assets/917694a4-28b4-458f-9cbd-efb854505306" />
 
@@ -30,7 +30,7 @@ To run from source instead, install the .NET 10 SDK and run `dotnet run --projec
 
 ## Sessions
 
-A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, or a MusicBrainz collection or recording, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run what was missed again or continue an interrupted search.
+A session holds one input and its pipeline runs. Choose a music folder, a Spotify or YouTube playlist, a MusicBrainz collection or recording, or a **Text list** pasted one per line as `Artist - "Title"`, then pick the steps: import, search, download, fingerprint and spectrum. **Sessions** reopens earlier ones, to run what was missed again or continue an interrupted search.
 
 Downloads go to `sessions/<session>/downloads` in the root folder; your music folder is only read. Each recording keeps a set number of distinct copies; files with exactly the same decoded audio as one already kept, or as the original, don't count.
 

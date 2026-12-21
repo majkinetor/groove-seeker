@@ -529,8 +529,8 @@ internal static class LocalWeb
         {
             var origin = context.Request.Headers.Origin.ToString();
             if (context.Request.Headers["X-Groove-Token"] != token || (!string.IsNullOrEmpty(origin) && origin != $"{context.Request.Scheme}://{context.Request.Host.Value}")) return Results.StatusCode(403);
-            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,7), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
-            if (request.Arguments is null || !arities.TryGetValue(request.Command ?? "", out var count) || request.Arguments.Length < count.min || request.Arguments.Length > count.max || request.Arguments.Any(x => x is null || x.Length > 4096)) return Results.BadRequest(new { error = "Invalid command or arguments." });
+            var arities = new Dictionary<string, (int min, int max)> { ["scan"] = (1,2), ["merge"] = (2,50), ["merge-dedupe"] = (2,50), ["search"] = (1,1), ["search-file"] = (1,1), ["search-batch"] = (2,3), ["search-fetch-batch"] = (4,7), ["download"] = (3,3), ["download-batch"] = (4,4), ["fetch-batch"] = (2,4), ["verify-batch"] = (1,2), ["import-mb"] = (1,50), ["import-isrc"] = (1,50), ["import-spotify-isrc"] = (1,50), ["lookup-links"] = (1,1), ["lookup-acoustid"] = (1,2), ["import-spotify"] = (1,1), ["import-youtube"] = (1,1), ["import-text"] = (1,1), ["review"] = (4,4), ["compare"] = (2,2), ["spectrum"] = (1,1), ["archive"] = (2,3) };
+            if (request.Arguments is null || !arities.TryGetValue(request.Command ?? "", out var count) || request.Arguments.Length < count.min || request.Arguments.Length > count.max || request.Arguments.Any(x => x is null || x.Length > (request.Command == "import-text" ? 500_000 : 4096))) return Results.BadRequest(new { error = "Invalid command or arguments." });
             if (!await gate.WaitAsync(0)) return Results.Conflict(new { error = "Another operation is running." });
             string jobId = context.Request.Headers["X-Groove-Job"].ToString();
             var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -554,6 +554,7 @@ internal static class LocalWeb
                             processInfo.ArgumentList.Add(path);
                         }
                     }
+                    else if (request.Command == "import-text") { var textFile = Path.Combine(Path.GetTempPath(), $"groove-text-{jobId}.txt"); File.WriteAllText(textFile, arg); processInfo.ArgumentList.Add(textFile); }
                     else processInfo.ArgumentList.Add(arg);
                 }
                 if (Guid.TryParseExact(runSession, "N", out _))
