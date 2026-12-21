@@ -701,6 +701,7 @@ body:has(.operation-panel:not(.inline):not([hidden])){--op-h:0px}.operation-deta
 .removed-tag{margin-left:8px}.radial-removed{fill:#e07a6a}g.removed path{opacity:.5}
 .inputline textarea{flex:1 1 200px;min-width:0;height:36px;min-height:36px;resize:none;overflow:hidden;white-space:pre;transition:height .15s;font:inherit;font-size:.85rem;padding:8px;border-radius:6px;background:#0c110e;color:inherit;border:1px solid #2d3930}.inputline{align-items:flex-start}
 .inputline textarea:focus{height:180px;overflow:auto;white-space:pre-wrap}
+#sessionTextSummary{flex:1 1 200px;min-width:0;height:36px;box-sizing:border-box;padding:8px;border-radius:6px;background:#0c110e;border:1px solid #2d3930;font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text}#sessionTextSummary.empty{opacity:.55}
 .phrases{display:flex;flex-direction:column;gap:4px;margin:6px 0}
 .phrase-label{font-size:.85em;opacity:.75}
 .phrase-row{display:flex;gap:4px;align-items:center}
