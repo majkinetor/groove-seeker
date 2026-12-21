@@ -1,4 +1,5 @@
 const $=id=>document.getElementById(id);
+function rescueFilter(){const fc=document.querySelector('.filter-control'),rh=document.querySelector('.result-head');if(fc&&rh&&!rh.contains(fc))rh.append(fc)}
 const results=$('results'),output=$('output'),filter=$('filter');
 let current=null, currentLabel='';
 async function authorizedFetch(url,init={}){const headers=new Headers(init.headers||{}),authenticated=headers.has('X-Groove-Token');if(authenticated)headers.set('X-Groove-Token',token);let response=await fetch(url,{...init,headers});if(response.status!==403||!authenticated)return response;const page=await fetch('/',{cache:'no-store'});if(!page.ok)return response;const match=(await page.text()).match(/\b(?:const|let) token='([A-F0-9]{64})'/);if(!match)return response;token=match[1];headers.set('X-Groove-Token',token);return fetch(url,{...init,headers})}
